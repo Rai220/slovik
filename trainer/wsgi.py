@@ -11,3 +11,16 @@ def modal_worker(volume, mount):
     from .modal_store import Store
 
     return Store(volume, mount, application)
+
+
+def modal_application(volume, mount):
+    from .channel import application as bridge
+
+    return bridge(modal_worker(volume, mount))
+
+
+def local_application():
+    """Exercise both production transports against a disposable local database."""
+    from .channel import application as bridge
+
+    return bridge(application)

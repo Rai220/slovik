@@ -10,12 +10,22 @@ dependencies = [
   "gunicorn>=23,<26",
   "cryptography>=45",
   "python-dotenv>=1.1",
+  "a2wsgi>=1.10,<2",
 ]
 [dependency-groups]
 deploy = [
     "modal>=1.2,<2",
 ]
-dev = ["pytest>=8", "pytest-django", "pytest-cov", "ruff", "time-machine", "httpx"]
+dev = [
+    "pytest>=8",
+    "pytest-django",
+    "pytest-cov",
+    "ruff",
+    "time-machine",
+    "httpx",
+    "uvicorn>=0.35,<1",
+    "websockets>=15,<18",
+]
 [tool.pytest.ini_options]
 DJANGO_SETTINGS_MODULE = "trainer.settings"
 testpaths = ["tests"]

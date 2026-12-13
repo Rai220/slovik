@@ -50,11 +50,14 @@ environment = {
     region="eu",
     routing_region=ROUTING,
 )
-@modal.wsgi_app(label=NAME)
+# A slow handshake need not block an HTTP retry. All database access still
+# passes through one serialized Store in the single API container.
+@modal.concurrent(max_inputs=6)
+@modal.asgi_app(label=NAME)
 def api():
-    from trainer.wsgi import modal_worker
+    from trainer.wsgi import modal_application
 
-    return modal_worker(volume, "/vault")
+    return modal_application(volume, "/vault")
 
 
 @app.function(

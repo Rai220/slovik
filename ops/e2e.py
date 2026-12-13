@@ -40,7 +40,19 @@ def wait(url):
 def servers(env, log):
     with open(log, "w") as f:
         api = subprocess.Popen(
-            [sys.executable, "manage.py", "runserver", "127.0.0.1:8296", "--noreload"],
+            [
+                sys.executable,
+                "-m",
+                "uvicorn",
+                "trainer.wsgi:local_application",
+                "--factory",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "8296",
+                "--ws",
+                "websockets-sansio",
+            ],
             cwd=ROOT,
             env=env,
             stdout=f,
@@ -90,6 +102,7 @@ def main():
             "ALLOWED_HOSTS": "127.0.0.1",
             "SLOVIK_BASE": f"/{project}/",
             "SLOVIK_API": api,
+            "SLOVIK_LOCAL_CHANNEL": "1",
             "SLOVIK_DIST": tmp + f"/site/{project}",
             "TEST_KEY": tmp + "/parent",
             "TEST_API": api + "/",
@@ -104,7 +117,16 @@ def main():
             cmd([sys.executable, "manage.py", *args], env)
         cmd(["npm", "run", "build"], env, ROOT / "web")
         with servers(env, ROOT / "tmp" / "http-e2e.log"):
-            for name in ["family", "child", "adult", "resume", "activity", "households", "pack"]:
+            for name in [
+                "family",
+                "child",
+                "adult",
+                "resume",
+                "activity",
+                "households",
+                "pack",
+                "channel",
+            ]:
                 cmd(["node", f"tests/{name}.mjs"], env, ROOT / "web")
 
 

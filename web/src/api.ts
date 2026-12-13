@@ -1,4 +1,5 @@
 import { openDB } from 'idb'
+import { retryAddress, replayable, reconnect } from './reconnect'
 export const role: 'parent' | 'child' = /\/parent\/(?:index\.html)?$/.test(location.pathname)
   ? 'parent'
   : 'child'
@@ -31,16 +32,19 @@ export class Failure extends Error {
   }
 }
 let endpoint = ''
+let retryURL = ''
 export async function address(signal?: AbortSignal) {
   if (!endpoint) {
     const r = await fetch('../config.json', { cache: 'no-cache', credentials: 'omit', signal })
     if (!r.ok) throw Error('config')
-    const url = new URL((await r.json()).api)
+    const config = await r.json()
+    const url = new URL(config.api)
     if (
       url.protocol !== 'https:' &&
       !(location.hostname === '127.0.0.1' || location.hostname === 'localhost')
     )
       throw Error('HTTPS')
+    retryURL = retryAddress(url, config.channel === true)
     endpoint = url.href
   }
   return endpoint
@@ -100,16 +104,44 @@ async function assemble({ _parts: key, count, data }: Segments) {
   return await new Response(stream).json()
 }
 
+let reconnectUntil = 0
+
 export async function request<T>(path: string, body?: unknown, key?: string): Promise<T> {
   const safe = body === undefined || path === 'practice/pack' || path === 'parts'
+  const alternate = !key && replayable(path, body)
+  const preferSocket = alternate && !!retryURL && Date.now() < reconnectUntil
   try {
-    return await send<T>(path, body, key, safe ? 10000 : 20000)
+    return await send<T>(
+      path,
+      body,
+      key,
+      preferSocket ? 6000 : alternate ? 3500 : safe ? 10000 : 20000,
+      preferSocket,
+    )
   } catch (e) {
-    if (!safe || !offline(e) || !navigator.onLine) throw e
-    return await send<T>(path, body, key)
+    if (!offline(e) || !navigator.onLine) throw e
+    if (preferSocket) {
+      reconnectUntil = 0
+      return await send<T>(path, body, key, 10000)
+    }
+    if (alternate && retryURL) {
+      try {
+        return await send<T>(path, body, key, 8500, true)
+      } catch (retryError) {
+        if (!offline(retryError) || !navigator.onLine) throw retryError
+      }
+    }
+    if (!safe) throw e
+    return await send<T>(path, body, key, 12000)
   }
 }
-async function send<T>(path: string, body?: unknown, key?: string, timeout = 20000): Promise<T> {
+async function send<T>(
+  path: string,
+  body?: unknown,
+  key?: string,
+  timeout = 20000,
+  socket = false,
+): Promise<T> {
   const session = ['login', 'family-invites/check', 'family-invites/activate'].includes(path)
     ? undefined
     : await get<Login>('login')
@@ -127,15 +159,18 @@ async function send<T>(path: string, body?: unknown, key?: string, timeout = 200
   const timer = setTimeout(() => controller.abort(), path === 'login' ? 40000 : timeout)
   try {
     const url = await address(controller.signal)
-    const r = await fetch(url + '/' + path, {
-      method: body === undefined ? 'GET' : 'POST',
-      body: body === undefined ? undefined : JSON.stringify(body),
-      headers,
-      credentials: 'omit',
-      cache: 'no-store',
-      redirect: 'error',
-      signal: controller.signal,
-    })
+    const r =
+      socket && session
+        ? await reconnect(retryURL, path, body, session.token, controller.signal)
+        : await fetch(url + '/' + path, {
+            method: body === undefined ? 'GET' : 'POST',
+            body: body === undefined ? undefined : JSON.stringify(body),
+            headers,
+            credentials: 'omit',
+            cache: 'no-store',
+            redirect: 'error',
+            signal: controller.signal,
+          })
     const data = await r.json().catch(() => undefined)
     if (!r.ok || data === undefined) {
       if (r.status === 401 && session && (await get<Login>('login'))?.token === session.token)
@@ -148,6 +183,7 @@ async function send<T>(path: string, body?: unknown, key?: string, timeout = 200
           : (data?.errors?.[0]?.reason ?? 'Проверьте заполненные поля')
       throw new Failure(r.status, message, data)
     }
+    if (socket) reconnectUntil = Date.now() + 90000
     if (data?._parts && path !== 'parts') return (await assemble(data)) as T
     return data as T
   } catch (e) {

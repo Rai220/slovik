@@ -81,10 +81,6 @@ for (const [engine, adult] of [
     adult,
   )
   const browser = await engine.launch()
-  let release
-  const blocked = new Promise((resolve) => {
-    release = resolve
-  })
   try {
     const p = await browser.newPage(config)
     const calls = []
@@ -95,9 +91,15 @@ for (const [engine, adult] of [
       if (r.url().startsWith(api + 'practice/') && r.method() !== 'OPTIONS')
         calls.push(r.url().slice(api.length))
     })
-    await p.route('**/api/v1/practice/sync', async (route) => {
-      if (route.request().method() === 'POST') await blocked
-      await route.continue()
+    await p.addInitScript(() => {
+      const send = window.fetch.bind(window)
+      window.fetch = async (input, init) => {
+        if (String(input).endsWith('/practice/sync'))
+          await new Promise((resolve) => {
+            window.releaseSync = resolve
+          })
+        return send(input, init)
+      }
     })
     await login(p, code)
     await btn(p, 'Начать').click()
@@ -132,7 +134,8 @@ for (const [engine, adult] of [
     await p.locator('.summary [role=status]').waitFor()
     assert.equal(await p.locator('.offline').count(), 0)
     assert.equal((await call('stats?child_id=' + id, undefined, token)).attempts, 0)
-    release()
+    await p.waitForFunction(() => typeof window.releaseSync === 'function')
+    await p.evaluate(() => window.releaseSync())
     await p.locator('.summary-word small').first().waitFor()
     assert.deepEqual(calls, ['practice/pack', 'practice/sync'])
     const report = await call('stats?child_id=' + id, undefined, token)
@@ -153,7 +156,6 @@ for (const [engine, adult] of [
       'ms, suspended sync does not block results',
     )
   } finally {
-    release()
     await browser.close()
   }
 }

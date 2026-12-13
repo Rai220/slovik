@@ -8,7 +8,12 @@ const out = process.env.SLOVIK_DIST || 'dist'
 const api = process.env.SLOVIK_API || 'http://127.0.0.1:8196/api/v1'
 if (!/^https:\/\/[a-z0-9.-]+\/api\/v1$/.test(api) && !/^http:\/\/127\.0\.0\.1:\d+\/api\/v1$/.test(api))
   throw Error('Unsupported API URL')
-await fs.writeFile(out + '/config.json', JSON.stringify({ api }))
+const target = new URL(api)
+const channel =
+  target.hostname.endsWith('.modal.run') ||
+  (target.hostname === '127.0.0.1' && process.env.SLOVIK_LOCAL_CHANNEL === '1')
+const retryOrigin = channel ? ' ' + target.origin.replace(/^http/, 'ws') : ''
+await fs.writeFile(out + '/config.json', JSON.stringify({ api, channel }))
 await fs.writeFile(out + '/.nojekyll', '')
 await fs.copyFile('node_modules/@fontsource-variable/nunito/LICENSE', out + '/Nunito-LICENSE.txt')
 const manifest = JSON.parse(await fs.readFile(out + '/.vite/manifest.json', 'utf8'))
@@ -16,7 +21,8 @@ const sw = await fs.readFile('sw-template.js', 'utf8')
 const mark = await fs.readFile('src/mark.svg', 'utf8')
 const policy =
   "default-src 'self'; connect-src 'self' " +
-  new URL(api).origin +
+  target.origin +
+  retryOrigin +
   "; img-src 'self' data:; font-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; worker-src 'self'"
 for (const role of ['child', 'parent']) {
   const dir = out + '/' + role
