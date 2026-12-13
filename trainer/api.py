@@ -748,12 +748,12 @@ def dashboard(request, filters: Query[schemas.Dashboard]):
 
 @api.post("/practice/pack", tags=["Занятия"])
 @transaction.atomic
-def practice_pack(request):
+def practice_pack(request, payload: schemas.PackOptions | None = None):
     """План подхода и эталоны своего профиля. Загрузка не даёт баллов и не расходует лимит."""
     from . import packets
 
     child = require(request, "child").child
-    plan = packets.build(child)
+    plan = packets.build(child, more=bool(payload and payload.more))
     return {**learner_state(child, with_activity=True), "pack": plan}
 
 

@@ -58,7 +58,9 @@ try {
   await sign(phone, 'parent', pass)
   await btn(phone, 'Марина').click()
   await btn(phone, 'Настройки профиля Марина').click()
+  assert.equal(await btn(phone, 'Детский режим').getAttribute('aria-pressed'), 'true')
   await btn(phone, 'Взрослый режим').click()
+  assert.equal(await btn(phone, 'Взрослый режим').getAttribute('aria-pressed'), 'true')
   await shot(phone, 'mode')
   await btn(phone, 'Сохранить').click()
   await phone

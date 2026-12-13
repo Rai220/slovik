@@ -431,7 +431,7 @@ def answer(child, payload):
         result=result,
         before=before,
         after=card.score,
-        review=log.to_dict(),
+        review=log,
         feedback=feedback,
         seconds=elapsed,
     )
@@ -444,17 +444,27 @@ def answer(child, payload):
 
 
 def review(q, child, correct, now):
-    """One FSRS update and one knowledge transition per confirmed question."""
+    """Grade scheduled practice and failures. Do not fast-forward a successful early review."""
     card = q.card
     before = card.score
+    elapsed = (
+        0 if q.offline else max(0, min(policy.MAX_ACTIVE_SECONDS, int((now - q.issued).total_seconds())))
+    )
+    if q.snapshot.get("extra") == "review" and correct and card.due and card.due > now:
+        # The attempt counts for activity and reports. Its answer was shown, so
+        # the minimum gap for the next mastery step starts here.
+        card.exposure = now
+        card.generation += 1
+        card.save(update_fields=["exposure", "generation"])
+        low = card.assignment.cards.filter(direction__in=child.directions).aggregate(low=Min("score"))[
+            "low"
+        ]
+        return before, low, elapsed, {"early": True}
     previous = max((t for t in [card.last, card.exposure] if t), default=None)
     card.score = next_score(before, correct, now, previous)
     card.best = max(card.best, card.score)
     if card.score:
         card.milestones.setdefault(str(card.score), now.isoformat())
-    elapsed = (
-        0 if q.offline else max(0, min(policy.MAX_ACTIVE_SECONDS, int((now - q.issued).total_seconds())))
-    )
     state = fsrs.Card.from_dict(card.state) if card.state else fsrs.Card(card_id=card.pk, due=now)
     state, log = scheduler.review_card(
         state,
@@ -474,4 +484,4 @@ def review(q, child, correct, now):
     if not getattr(assignment, child.learned_field) and overall >= policy.LEARNED:
         setattr(assignment, child.learned_field, now)
         assignment.save(update_fields=[child.learned_field])
-    return before, overall, elapsed, log
+    return before, overall, elapsed, log.to_dict()

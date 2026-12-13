@@ -126,6 +126,7 @@ def main():
                 "households",
                 "pack",
                 "channel",
+                "extra",
             ]:
                 cmd(["node", f"tests/{name}.mjs"], env, ROOT / "web")
 

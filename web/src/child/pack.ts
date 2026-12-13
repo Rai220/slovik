@@ -23,6 +23,8 @@ type Decision = {
 }
 
 export interface Packet {
+  extra?: 'new' | 'review'
+  alternative?: Packet
   lesson_id: number
   packet: string
   date: string
@@ -43,6 +45,17 @@ export interface Lesson extends Packet {
   dirty: boolean
   since?: number
   receipt?: Receipt
+}
+
+// The server prepares the next approach with the previous receipt. Only one
+// of the two optional packets may be started, even without a connection.
+export function offered(lesson?: Lesson): Packet | undefined {
+  if (lesson?.phase === 'ready') return lesson
+  if (lesson?.phase === 'done' && !lesson.dirty) return lesson.receipt?.next ?? undefined
+}
+
+export function wordCount(plan: Packet) {
+  return new Set(plan.steps.flatMap((step) => (step.kind === 'intro' ? [] : [step.word]))).size
 }
 
 function normal(s: string) {

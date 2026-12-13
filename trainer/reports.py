@@ -152,6 +152,7 @@ def history(child, f):
                 "seconds": a.seconds,
                 "due": a.feedback["due"],
                 "offline": q.offline,
+                **({"extra": q.snapshot["extra"]} if q.snapshot.get("extra") else {}),
                 "version": q.version,
             }
         )

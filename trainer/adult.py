@@ -157,7 +157,7 @@ def finalize(q, child, mistake):
         result=result,
         before=before,
         after=c.score,
-        review=log.to_dict(),
+        review=log,
         seconds=elapsed,
         feedback={
             "due": c.due.isoformat(),

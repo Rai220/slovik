@@ -136,6 +136,7 @@ export interface Report {
   words: ReportWord[]
 }
 export interface Attempt {
+  extra?: 'new' | 'review'
   direction: Direction
   action: string
   choice: string

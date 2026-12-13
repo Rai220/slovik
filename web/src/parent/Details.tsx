@@ -220,6 +220,11 @@ export function WordModal({
               </b>
               <small>{dateTime(a.at)}</small>
             </div>
+            {a.extra && (
+              <small className="pill blue">
+                {a.extra === 'review' ? 'Свободное повторение' : 'Сверх плана'}
+              </small>
+            )}
             <p>
               {a.prompt}
               {a.gap ? ' · ' + a.gap : ''}

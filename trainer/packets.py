@@ -7,6 +7,7 @@ and typed text. The plan, card IDs, answer rules, scores and clock belong to Dja
 from datetime import timedelta
 from uuid import uuid4
 
+from django.db.models import Max
 from django.utils import timezone
 from ninja.errors import HttpError
 
@@ -34,7 +35,7 @@ def intro(a):
     return {"kind": "intro", "assignment": a.id, "version": a.entry.version}
 
 
-def plan(child, lesson, now, due, new, left, opened, base):
+def plan(child, lesson, now, due, new, left, opened, base, *, extra=None):
     """Freeze due work before new words. Never count a prefetch as exposure."""
     slots = []
     room = lesson.target - base
@@ -53,7 +54,15 @@ def plan(child, lesson, now, due, new, left, opened, base):
         last = opened.card.assignment_id
         direction = opened.card.direction
         chosen.add((last, opened.card.form))
-    if child.adult:
+    if extra == "review":
+        # Cycle through the least recently attempted sides, including mastered
+        # forms. An early success does not move the FSRS timestamp.
+        cards = list(
+            due.select_related("assignment__entry").annotate(tried=Max("question__attempt__at"))
+        )
+        practice.rng.shuffle(cards)
+        cards.sort(key=lambda c: (c.tried is not None, c.tried, not c.failed, c.score, c.due))
+    elif child.adult:
         cards = list(due.select_related("assignment__entry"))
         practice.rng.shuffle(cards)
         cards.sort(key=lambda c: adult.priority(c, now, last))
@@ -61,14 +70,25 @@ def plan(child, lesson, now, due, new, left, opened, base):
         cards = practice.order_cards(due, last)
     cards = [c for c in cards if (c.assignment_id, c.form) not in chosen]
     # Do not ask for both directions of an adult word/form immediately.
+    included = set()
     while room > (1 if lesson.preview_id else 0) and cards:
         idx = next((i for i, c in enumerate(cards) if c.assignment_id != last), 0)
+        if extra == "review":
+            idx = next(
+                (
+                    i
+                    for i, c in enumerate(cards)
+                    if c.assignment_id != last and c.assignment_id not in included
+                ),
+                idx,
+            )
         card = cards.pop(idx)
         key = (card.assignment_id, card.form)
         if key in chosen:
             continue
         slots.append(qslot(card))
         chosen.add(key)
+        included.add(card.assignment_id)
         last, direction = card.assignment_id, card.direction
         room -= 1
     if room > 0 and left > 0:
@@ -119,6 +139,7 @@ def plan(child, lesson, now, due, new, left, opened, base):
         return {}
     return {
         "id": uuid4().hex,
+        **({"extra": extra} if extra else {}),
         "mode": child.adult,
         "slots": slots,
         "events": [],
@@ -192,7 +213,10 @@ def still_current(child, lesson, packet, opened, left):
         for s in pending
         if not getattr(assignments[s["assignment"]], child.started_field)
     }
-    if len(needed) > left:
+    if packet.get("extra") == "new":
+        if needed and not child.daily:
+            return False
+    elif len(needed) > left or (needed and packet.get("extra") == "review"):
         return False
     if not child.adult:
         introductions = {s["assignment"] for s in pending if s["kind"] == "intro"}
@@ -203,7 +227,22 @@ def still_current(child, lesson, packet, opened, left):
     return all(valid_slot(s, assignments, cards) for s in pending)
 
 
-def build(child):
+def bonus_plans(child, lesson, now, upcoming, new):
+    """Offer new words and an early review without starting either branch."""
+    choices = []
+    if child.daily:
+        fresh = plan(child, lesson, now, upcoming.none(), new, child.lesson_size, None, 0, extra="new")
+        if fresh:
+            choices.append(fresh)
+    review = plan(child, lesson, now, upcoming, new, 0, None, 0, extra="review")
+    if review:
+        choices.append(review)
+    if len(choices) == 2:
+        choices[0]["alternative"] = choices[1]
+    return choices[0] if choices else {}
+
+
+def build(child, *, more=False):
     """Called atomically. Repeat requests reuse a plan until the queue changes."""
     now = timezone.now()
     release_additions(child)
@@ -214,7 +253,17 @@ def build(child):
         .first()
     )
     due, new, left, _ = practice.queue(child, now)
-    if not lesson and not opened and not (left and new.exists()) and not due.exists():
+    regular = (left and new.exists()) or due.exists()
+    upcoming = Card.objects.filter(
+        child=child,
+        assignment__child=child,
+        assignment__active=True,
+        direction__in=child.directions,
+        due__gt=now,
+        **{"assignment__" + child.started_field + "__isnull": False},
+    )
+    optional = more and not regular and ((child.daily and new.exists()) or upcoming.exists())
+    if not lesson and not opened and not regular and not optional:
         return None
     if not lesson:
         lesson = practice.session_for(child)
@@ -225,7 +274,7 @@ def build(child):
         and lesson.packet.get("phase") not in ("feedback", "unknown")
     ):
         practice.summary(lesson)
-        if not (left and new.exists()) and not due.exists():
+        if not regular and not optional:
             return None
         lesson = practice.session_for(child)
         base = 0
@@ -234,17 +283,36 @@ def build(child):
     # No dictionary mutation is performed when planning. A ready plan may be
     # replaced when new assignments arrive or another review becomes due.
     def basis():
-        return [child.daily, child.lesson_size, left, new.count(), due.count()]
+        key = [child.daily, child.lesson_size, left, new.count(), due.count()]
+        if optional:
+            key.append(upcoming.count())
+        return key
 
     ready = not packet or packet["phase"] == "ready"
+    if ready and packet.get("extra") and not regular and not more:
+        # An old client polling the same profile must not discard the offer.
+        return None
     key = basis() if ready else None
-    if not still_current(child, lesson, packet, opened, left) or (ready and packet.get("basis") != key):
+    if (
+        not still_current(child, lesson, packet, opened, left)
+        or (ready and packet.get("basis") != key)
+        or (
+            packet.get("alternative")
+            and not still_current(child, lesson, packet["alternative"], opened, left)
+        )
+    ):
         if lesson.preview_id and (not left or not new.filter(pk=lesson.preview_id).exists()):
             lesson.preview = None
             lesson.save(update_fields=["preview"])
         if not opened and not base and not lesson.preview_id:
             lesson.target = child.lesson_size
-        packet = plan(child, lesson, now, due, new, left, opened, base)
+        if optional and not opened and not lesson.preview_id:
+            if base:
+                practice.summary(lesson)
+                lesson = practice.session_for(child)
+            packet = bonus_plans(child, lesson, now, upcoming, new)
+        else:
+            packet = plan(child, lesson, now, due, new, left, opened, base)
         if not packet:
             practice.summary(lesson)
             return None
@@ -252,11 +320,10 @@ def build(child):
             packet["basis"] = key if key is not None else basis()
         lesson.packet = packet
         lesson.save(update_fields=["packet", "target"])
-    return present(child, lesson)
+    return present(child, lesson, lesson.packet)
 
 
-def present(child, lesson):
-    p = lesson.packet
+def present(child, lesson, p):
     assignments, cards = relevant(child, p["slots"])
     items = []
     for slot in p["slots"]:
@@ -307,6 +374,8 @@ def present(child, lesson):
     return {
         "lesson_id": lesson.id,
         "packet": p["id"],
+        **({"extra": p["extra"]} if p.get("extra") else {}),
+        **({"alternative": present(child, lesson, p["alternative"])} if p.get("alternative") else {}),
         "base": p["base"],
         "date": p["date"],
         "target": p["base"] + count_questions(p["slots"]),
@@ -316,10 +385,16 @@ def present(child, lesson):
     }
 
 
+def may_introduce(lesson, child, now):
+    return bool(child.daily) and (
+        lesson.packet.get("extra") == "new" or practice.queue(child, now)[2] > 0
+    )
+
+
 def ensure_intro(a, lesson, child, now, ack):
     if child.adult or a.introduced is not None:
         conflict()
-    if practice.queue(child, now)[2] < 1:
+    if not may_introduce(lesson, child, now):
         conflict()
     if ack:
         a.introduced = now
@@ -353,7 +428,7 @@ def ensure_question(child, lesson, slot, now, seconds=0):
     if lesson.preview_id:
         conflict()
     if child.adult and not a.adult_started:
-        if practice.queue(child, now)[2] < 1:
+        if not may_introduce(lesson, child, now):
             conflict()
         a.adult_started = now
         a.save(update_fields=["adult_started"])
@@ -365,13 +440,15 @@ def ensure_question(child, lesson, slot, now, seconds=0):
     if (
         not getattr(a, child.started_field)
         or not card.due
-        or card.due > now
+        or (card.due > now and lesson.packet.get("extra") != "review")
         or card.generation != slot["generation"]
     ):
         conflict()
     if Question.objects.filter(pk=slot["id"]).exists():
         conflict()
     item = practice.snapshot(card)
+    if lesson.packet.get("extra"):
+        item["extra"] = lesson.packet["extra"]
     if child.adult:
         item["gap"] = ""
         item["direction"] = card.direction
@@ -438,6 +515,8 @@ def sync(child, data):
     if not lesson:
         raise HttpError(404, "Занятие недоступно")
     p = lesson.packet
+    if p.get("alternative") and p["phase"] == "ready" and p["alternative"]["id"] == data.packet:
+        p = p["alternative"]
     if not p or p["id"] != data.packet or p["mode"] != child.adult:
         conflict()
     slots = p["slots"]
@@ -464,6 +543,10 @@ def sync(child, data):
             p["phase"] == "know" or (p["phase"] == "front" and data.phase in ("feedback", "unknown"))
         ):
             conflict()
+        # The first acknowledged action commits one option. The other packet
+        # cannot be replayed against this lesson from another device.
+        p.pop("alternative", None)
+        lesson.packet = p
         for slot, event in zip(slots[before:n], data.events[before:n], strict=True):
             apply_event(child, lesson, slot, event, now)
         if data.phase in ("front", "know"):
@@ -486,6 +569,6 @@ def sync(child, data):
     if data.phase == "done":
         summary = practice.summary(lesson)
         response["summary"] = {**summary, "target": summary["done"], "remaining_in_session": 0}
-        if summary["home"]["available"] or summary["home"]["ongoing"]:
-            response["next"] = build(child)
+        if data.more or summary["home"]["available"] or summary["home"]["ongoing"]:
+            response["next"] = build(child, more=data.more)
     return response

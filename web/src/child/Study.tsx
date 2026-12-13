@@ -14,6 +14,7 @@ import {
 import { dateTime, formNames, get, put, wordsText } from '../api'
 import { AudioButton, Bird, Dialog, Score, Spinner, Status } from '../shared'
 import type { AdultStep, Answer, Feedback, Prompt, Step, Word } from '../types'
+import { wordCount, type Packet } from './pack'
 
 export function WordView({ word }: { word: Word }) {
   const verb = word.type === 'irregular_verb'
@@ -284,6 +285,9 @@ function Adult({ step, busy, choose }: { step: AdultStep; busy: boolean; choose:
 }
 export default function Study({
   step: s,
+  plan,
+  start,
+  extra,
   next,
   submit,
   busy,
@@ -292,6 +296,9 @@ export default function Study({
 }: {
   choose: (c: Choice) => void
   step: Step
+  plan?: Packet
+  start: (plan?: Packet) => void
+  extra?: Packet['extra']
   next: (intro?: number) => void
   submit: (p: Answer) => void
   busy: boolean
@@ -312,7 +319,9 @@ export default function Study({
             </b>
           </>
         ) : (
-          <b>Занятие</b>
+          <b>
+            {extra === 'review' ? 'Свободное повторение' : extra === 'new' ? 'Сверх плана' : 'Занятие'}
+          </b>
         )}
       </div>
       <div className="panel study-card">
@@ -370,6 +379,28 @@ export default function Study({
                   : 'Сейчас нет заданий.'}
               </p>
             </div>
+            {extra === 'review' && (
+              <small>Если вспомнить слово раньше срока, балл и дата повтора сохранятся.</small>
+            )}
+            {!s.pending && (plan || s.home.available > 0) && (
+              <div className="stack tight more-actions">
+                <button className="primary large" onClick={() => start(plan)} disabled={busy}>
+                  {plan?.extra === 'review' ? <RotateCw /> : <ArrowRight />}
+                  {plan?.extra === 'review'
+                    ? 'Повторить ещё'
+                    : plan?.extra === 'new'
+                      ? 'Учить ещё'
+                      : 'Ещё подход'}
+                  {' · '}
+                  {wordsText(plan ? wordCount(plan) : s.home.available)}
+                </button>
+                {plan?.alternative && (
+                  <button className="soft large" disabled={busy} onClick={() => start(plan.alternative)}>
+                    <RotateCw /> Повторить знакомые
+                  </button>
+                )}
+              </div>
+            )}
             {s.words.map((w) => (
               <div key={w.id} className="spread summary-word">
                 <div className="row">
@@ -384,12 +415,6 @@ export default function Study({
                 Ответы сохранены на устройстве. Время повторов появится после синхронизации.
               </p>
             )}
-            {!s.pending && s.home.available > 0 && (
-              <button className="primary large" onClick={() => next()} disabled={busy}>
-                Ещё подход · {wordsText(s.home.available)}
-              </button>
-            )}
-            {!s.pending && s.home.later > 0 && <p>На завтра останется ещё {wordsText(s.home.later)}.</p>}
             <button className="soft large" onClick={back}>
               На главную
             </button>

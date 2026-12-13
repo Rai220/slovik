@@ -317,7 +317,7 @@ export function ProfileDialog({
                 aria-pressed={!fields.adult}
                 onClick={() => update({ ...fields, adult: false })}
               >
-                Письменно
+                Детский режим
               </button>
               <button
                 type="button"
@@ -330,7 +330,7 @@ export function ProfileDialog({
             <small>
               {fields.adult
                 ? 'Карточки в обе стороны. Вы сами отмечаете, знаете ли перевод.'
-                : 'Ребёнок пишет слово по памяти. Ответ проверяет Словик.'}{' '}
+                : 'Ребёнок пишет слово по памяти. Словик проверяет ответ и показывает ошибки.'}{' '}
               {initial && !!initial.adult !== !!fields.adult
                 ? 'При смене режима текущий вопрос закроется без оценки. История каждого режима сохранится.'
                 : ''}
@@ -362,6 +362,10 @@ export function ProfileDialog({
               />
             </label>
           </div>
+          <small>
+            Дневная цель задаёт обычный объём. После неё можно учить дальше или повторять знакомые слова.
+            Укажите 0, чтобы оставить только повторение.
+          </small>
           <label className="check">
             <input
               type="checkbox"

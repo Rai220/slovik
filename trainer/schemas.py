@@ -193,7 +193,11 @@ class PackEvent(Body):
     seconds: int = Field(default=0, ge=0, le=policy.MAX_ACTIVE_SECONDS)
 
 
-class PackSync(Body):
+class PackOptions(Body):
+    more: bool = False
+
+
+class PackSync(PackOptions):
     lesson_id: int
     packet: str = Field(min_length=1, max_length=64)
     events: list[PackEvent] = Field(max_length=policy.MAX_LESSON * 2)

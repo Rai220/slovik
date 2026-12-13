@@ -28,7 +28,8 @@ import {
 import { Bird, Brand, Dialog, Empty, Spinner, Status } from '../shared'
 import type { Home, Word } from '../types'
 import { enqueue, pending, sync, type OfflineState, type Result } from './outbox'
-import { display, move, type Lesson, type Receipt, type Packet } from './pack'
+import { display, move, offered, wordCount, type Lesson, type Receipt, type Packet } from './pack'
+import ModeGuide from './ModeGuide'
 import { load, store, type Snapshot } from './lesson-store'
 import Study, { FeedbackView } from './Study'
 import Add from './Add'
@@ -43,6 +44,7 @@ function Today({
   activity,
   settings,
   start,
+  plan,
   add,
   words,
   busy,
@@ -50,46 +52,76 @@ function Today({
   home: Home
   activity: Activity | null
   settings: () => void
-  start: () => void
+  start: (plan?: Packet) => void
+  plan?: Packet
   add: () => void
   words: () => void
   busy: boolean
 }) {
+  const extra = plan?.extra
+  const review = plan?.alternative
   return (
     <div className="stack today">
       <div>
         <h1>Привет, {h.name}!</h1>
-        <p>
-          {h.adult
-            ? 'Взрослый режим · Перевод в обе стороны'
-            : h.available
-              ? 'Давай немного позанимаемся.'
-              : h.attempts
-                ? 'На сегодня уже есть результат.'
-                : 'Здесь твой личный словарь.'}
-        </p>
+        <ModeGuide adult={!!h.adult} />
       </div>
       <section className="hero">
         <div className="hero-content">
           <span className="hero-label">СЕГОДНЯ</span>
-          <h2>{h.available ? wordsText(h.available) : h.total ? 'Можно отдохнуть' : 'Начнём?'}</h2>
+          <h2>
+            {h.ongoing && !h.available
+              ? 'Продолжим?'
+              : h.available
+                ? wordsText(h.available)
+                : extra
+                  ? h.used >= h.limit && h.limit > 0
+                    ? 'План выполнен'
+                    : 'Свободная тренировка'
+                  : !h.total
+                    ? 'Начнём?'
+                    : h.limit === 0
+                      ? 'Новые на паузе'
+                      : 'План выполнен'}
+          </h2>
           <div className="due-lines">
-            <span>
-              <RotateCw />
-              Повторить <b>{h.due}</b>
-            </span>
-            <span>
-              <Sparkles />
-              Новых <b>{h.new}</b>
-            </span>
+            {extra && plan ? (
+              <>
+                <span>
+                  <Sparkles />
+                  Новых <b>{h.used}</b>
+                </span>
+                <span>
+                  <BookOpen />В словаре <b>{h.total}</b>
+                </span>
+              </>
+            ) : (
+              <>
+                <span>
+                  <RotateCw />
+                  Повторить <b>{h.due}</b>
+                </span>
+                <span>
+                  <Sparkles />
+                  Новых <b>{h.new}</b>
+                </span>
+              </>
+            )}
           </div>
-          {h.available || h.ongoing ? (
-            <button className="sun large" onClick={start} disabled={busy}>
+          {h.available || h.ongoing || plan ? (
+            <button className="sun large" onClick={() => start(plan)} disabled={busy}>
               {busy ? (
                 <Spinner />
               ) : (
                 <>
-                  {h.ongoing ? 'Продолжить' : 'Начать'} <ArrowRight />
+                  {h.ongoing
+                    ? 'Продолжить'
+                    : extra === 'new' && plan
+                      ? 'Ещё ' + wordsText(wordCount(plan))
+                      : extra === 'review'
+                        ? 'Повторить слова'
+                        : 'Начать'}
+                  <ArrowRight />
                 </>
               )}
             </button>
@@ -102,18 +134,21 @@ function Today({
         </div>
         <Bird />
       </section>
+      {review && (
+        <button className="soft large full" disabled={busy} onClick={() => start(review)}>
+          <RotateCw /> Повторить знакомые
+        </button>
+      )}
       {activity && <FamilySummary activity={activity} open={settings} />}
-      {h.later > 0 && (
+      {h.later > 0 && !h.ongoing && (
         <div className="tip">
           <Star />
           <span>
-            {h.daily === 0 || h.limit === 0
+            {h.limit === 0
               ? 'Новые слова пока на паузе.'
-              : 'Дневной лимит — ' +
-                wordsText(h.limit) +
-                '. Ещё ' +
-                wordsText(h.later) +
-                ' можно начать завтра.'}
+              : extra === 'new'
+                ? 'В запасе ' + wordsText(h.later) + '. Можешь продолжить сейчас или вернуться завтра.'
+                : 'Цель на день — ' + wordsText(h.limit) + '. Можно учить больше.'}
           </span>
         </div>
       )}
@@ -219,7 +254,7 @@ export default function Child({ session }: { session: Login }) {
         activity?: Activity | null
         pack: Packet | null
       }
-    >('practice/pack')
+    >('practice/pack', { more: true })
     if (!active.current) return
     // Family data is deliberately excluded from the offline database.
     setActivity(activity ?? null)
@@ -248,7 +283,13 @@ export default function Child({ session }: { session: Login }) {
   }
   async function upload(p: Lesson) {
     const { packet, lesson_id, phase, events } = p
-    const receipt = await post<Receipt>('practice/sync', { packet, lesson_id, phase, events })
+    const receipt = await post<Receipt>('practice/sync', {
+      packet,
+      lesson_id,
+      phase,
+      events,
+      more: true,
+    })
     if (receipt.packet !== packet || receipt.phase !== phase || receipt.accepted !== events.length)
       throw new Failure(0, 'Сервер не подтвердил ответы')
     await change((old) => {
@@ -423,38 +464,53 @@ export default function Child({ session }: { session: Login }) {
     void refresh()
     return result
   }
-  async function start() {
-    if (busy) return
+  async function start(selection?: Packet) {
+    if (busy || pressing.current) return
     let p = current.current?.lesson
-    if (p?.phase === 'done' && p.receipt?.next) {
-      try {
-        await change((old) => {
-          const next = old?.lesson?.receipt?.next
-          if (!old || !next || old.lesson?.phase !== 'done') return
-          return {
-            ...old,
-            lesson: { ...next, device: session.device_id, dirty: false, since: Date.now() },
-          }
-        })
-      } catch (e) {
-        warn(message(e))
-        return
-      }
-      p = current.current?.lesson
-    }
-    if (!p || (p.phase === 'done' && !p.dirty)) {
+    if (!p || (p.phase === 'done' && !p.dirty && !p.receipt?.next)) {
       wait(true)
       navigate('home')
       await refresh()
       wait(false)
       p = current.current?.lesson
     }
-    if (!p || (p.phase === 'done' && !p.dirty)) {
-      if (current.current?.state.home.available) warn('Для загрузки нового подхода нужен интернет.')
+    if (!p || (p.phase === 'done' && !p.dirty && !p.receipt?.next)) {
+      warn('Для загрузки нового подхода нужен интернет.')
       return
     }
-    if (p.phase === 'ready') await act('start')
-    if (current.current?.lesson && current.current.lesson.phase !== 'ready') navigate('study')
+    if (!offered(p)) {
+      navigate('study')
+      return
+    }
+    pressing.current = true
+    let started = false
+    try {
+      await change((old) => {
+        const plan = offered(old?.lesson)
+        if (!old || !plan) return
+        const choice = !selection || selection.packet === plan.packet ? plan : plan.alternative
+        if (!choice || (selection && choice.packet !== selection.packet)) return
+        const next: Lesson = {
+          ...choice,
+          alternative: undefined,
+          device: session.device_id,
+          dirty: false,
+          since: Date.now(),
+        }
+        started = true
+        return { ...old, lesson: move(next, 'start') }
+      })
+      if (!started) {
+        warn('Задания обновились. Выбери подход ещё раз.')
+        return
+      }
+      schedule()
+      navigate('study')
+    } catch (e) {
+      warn(message(e))
+    } finally {
+      pressing.current = false
+    }
   }
   function leave() {
     navigate('home')
@@ -583,6 +639,7 @@ export default function Child({ session }: { session: Login }) {
               void refresh()
             }}
             start={start}
+            plan={offered(lesson)}
             add={() => show(true)}
             words={() => navigate('words')}
             busy={busy}
@@ -594,7 +651,10 @@ export default function Child({ session }: { session: Login }) {
             choose={act}
             back={leave}
             submit={act}
-            next={(id) => (step.kind === 'summary' ? void start() : void act(id ? 'intro' : 'next'))}
+            next={(id) => void act(id ? 'intro' : 'next')}
+            plan={offered(lesson)}
+            start={start}
+            extra={lesson?.extra}
             busy={busy}
           />
         )}
@@ -604,7 +664,7 @@ export default function Child({ session }: { session: Login }) {
             add={() => show(true)}
             locked={locked}
             offline={disconnected}
-            resume={start}
+            resume={() => void start()}
             hint={hint}
           />
         )}
