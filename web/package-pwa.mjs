@@ -36,7 +36,7 @@ for (const role of ['child', 'parent']) {
   }
   const html = (await fs.readFile(dir + '/index.html', 'utf8')).replace(
     '<head>',
-    `<head><meta http-equiv="Content-Security-Policy" content="${policy}">`,
+    `<head><link rel="preconnect" href="${new URL(api).origin}" crossorigin><meta http-equiv="Content-Security-Policy" content="${policy}">`,
   )
   await fs.writeFile(dir + '/index.html', html)
   const files = new Set([
@@ -56,17 +56,20 @@ for (const role of ['child', 'parent']) {
   include(role + '/index.html')
   for (const f of await fs.readdir(out + '/assets'))
     if (f.endsWith('.woff2') || f.endsWith('.svg')) files.add(base + 'assets/' + f)
-  const hash = createHash('sha256').update(sw)
-  for (const file of files)
-    hash.update(
-      await fs.readFile(out + '/' + file.slice(base.length) + (file.endsWith('/') ? 'index.html' : '')),
+  const integrity = {}
+  for (const file of files) {
+    const bytes = await fs.readFile(
+      out + '/' + file.slice(base.length) + (file.endsWith('/') ? 'index.html' : ''),
     )
+    integrity[file] = 'sha256-' + createHash('sha256').update(bytes).digest('base64')
+  }
+  const hash = createHash('sha256').update(sw).update(JSON.stringify(integrity))
   await fs.writeFile(
     dir + '/sw.js',
     sw
       .replace('ROLE_HERE', role)
       .replace('VERSION_HERE', hash.digest('hex').slice(0, 12))
-      .replace('ASSETS_HERE', JSON.stringify([...files])),
+      .replace('INTEGRITY_HERE', JSON.stringify(integrity)),
   )
 }
 await fs.rm(out + '/.vite', { recursive: true })

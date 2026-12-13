@@ -3,12 +3,40 @@ const ROLE = 'ROLE_HERE'
 const PROJECT = new URL('../', self.registration.scope).pathname
 const PREFIX = 'slovik-' + (PROJECT === '/slovik/' ? '' : PROJECT + ':') + ROLE + '-'
 const SHELL = new URL('./', self.registration.scope).href
-const FILES = ASSETS_HERE
+const INTEGRITY = INTEGRITY_HERE
+const FILES = Object.keys(INTEGRITY)
+
+// The site may change while the worker is installing. Only activate a complete
+// set of matching files. Keep successful downloads when another file times out.
+async function download(cache, path) {
+  if (await cache.match(path)) return
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const controller = new AbortController()
+    const limit = setTimeout(() => controller.abort(), 10000)
+    try {
+      const response = await fetch(path, {
+        cache: !attempt && path.includes('/assets/') ? 'force-cache' : 'reload',
+        credentials: 'omit',
+        integrity: INTEGRITY[path],
+        redirect: 'error',
+        signal: controller.signal,
+      })
+      if (!response.ok) throw Error('Resource unavailable')
+      await cache.put(path, response)
+      return
+    } catch (error) {
+      if (attempt === 2) throw error
+    } finally {
+      clearTimeout(limit)
+    }
+  }
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     (async () => {
       const cache = await caches.open(PREFIX + VERSION)
-      await cache.addAll(FILES.map((u) => new Request(u, { cache: 'reload' })))
+      await Promise.all(FILES.map((path) => download(cache, path)))
       await self.skipWaiting()
     })(),
   )

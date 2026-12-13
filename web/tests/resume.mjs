@@ -183,3 +183,54 @@ assert.equal(actions[0][1].body, 'Пора немного позаниматьс
 assert.equal(actions[1], 7)
 assert.ok(!JSON.stringify(actions).includes('secret'))
 console.log('PASS service worker simulated notification and badge without personal content')
+
+// Reproduce an interrupted Pages publication. Only the failed resource should
+// be requested again. An incomplete worker must never take over the old app.
+async function install(failures) {
+  const events = {},
+    saved = new Map(),
+    attempts = new Map()
+  let activated = false,
+    target,
+    completion
+  const cache = { match: async (k) => saved.get(k), put: async (k, v) => saved.set(k, v) }
+  vm.runInNewContext(worker, {
+    self: {
+      registration: { scope: base + 'child/' },
+      addEventListener: (name, cb) => {
+        events[name] = cb
+      },
+      skipWaiting: async () => {
+        activated = true
+      },
+    },
+    URL,
+    AbortController,
+    setTimeout,
+    clearTimeout,
+    caches: { open: async () => cache },
+    fetch: async (url, init) => {
+      assert.match(init.integrity, /^sha256-[A-Za-z0-9+/]{43}=$/)
+      assert.ok(!url.includes('/api/'))
+      target ??= url
+      const n = (attempts.get(url) || 0) + 1
+      attempts.set(url, n)
+      if (url === target && n <= failures) throw Error('bad file')
+      return { ok: true }
+    },
+  })
+  events.install({
+    waitUntil: (p) => {
+      completion = p
+    },
+  })
+  if (failures >= 3) await assert.rejects(completion, /bad file/)
+  else await completion
+  assert.equal(activated, failures < 3)
+  assert.ok(saved.size > 5)
+  assert.equal(attempts.get(target), Math.min(failures + 1, 3))
+  for (const [url, n] of attempts) if (url !== target) assert.equal(n, 1)
+}
+await install(1)
+await install(3)
+console.log('PASS retry one shell file, keep old worker on persistent failure')

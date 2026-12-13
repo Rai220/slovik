@@ -180,6 +180,8 @@ class EmptyProfile(Body):
 
 
 class Dashboard(Filters):
+    compact: bool = False
+    known: str = Field(default="", max_length=32)
     child_id: int = 0
     view: Literal["home", "progress", "library", "access", "edit"] = "home"
     period: Literal["today", "week", "month", "custom"] = "today"

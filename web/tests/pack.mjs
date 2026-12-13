@@ -252,3 +252,31 @@ for (const engine of [webkit, chromium]) {
     await b.close()
   }
 }
+
+// The parent must be able to reopen a recently viewed report without waiting
+// for another round trip. Keep the cache in this signed-in component only.
+{
+  const browser = await chromium.launch()
+  try {
+    const p = await browser.newPage(config)
+    p.setDefaultTimeout(10000)
+    await p.goto(base + 'parent/')
+    await p.locator('.auth-field input').fill(pass.trim())
+    await btn(p, 'Войти').click()
+    await p.locator('.person-metrics b').first().waitFor()
+    const menu = p.locator('nav')
+    await btn(menu, 'Словарь').click()
+    await p.locator('.report-word').first().waitFor()
+    const words = await p.locator('.report-word').count()
+    assert.ok(words > 10)
+    await btn(menu, 'Семья').click()
+    await p.locator('.person-metrics b').first().waitFor()
+    await p.context().setOffline(true)
+    await btn(menu, 'Словарь').click()
+    await p.locator('.report-word').first().waitFor({ timeout: 1200 })
+    assert.equal(await p.locator('.report-word').count(), words)
+    console.log('PASS reopened parent dictionary during outage from session memory')
+  } finally {
+    await browser.close()
+  }
+}

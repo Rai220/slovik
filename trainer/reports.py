@@ -12,6 +12,19 @@ from .models import Assignment, Attempt, Card, Inbox, OralCheck, Question
 from .practice import rng
 
 RESULTS = ("correct", "wrong", "dont_know", "hint")
+ARTICLE_FIELDS = (
+    "en",
+    "ru",
+    "example",
+    "explanation",
+    "transcription",
+    "tags",
+    "type",
+    "prompts",
+    "infinitive",
+    "forms",
+    "version",
+)
 
 
 def period(filters):

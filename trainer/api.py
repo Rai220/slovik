@@ -7,6 +7,7 @@ from django.db import transaction
 from django.db.models import Exists, OuterRef
 from django.http import JsonResponse
 from django.utils import timezone
+from django.utils.crypto import salted_hmac
 from ninja import Query
 from ninja.errors import HttpError
 
@@ -725,6 +726,23 @@ def dashboard(request, filters: Query[schemas.Dashboard]):
         for report in summaries:
             report.update(words=[], difficult=[], daily={})
     data["reports"] = summaries
+    if filters.compact:
+        # An entry can be assigned to multiple children. Send its text just once,
+        # keeping grades, forms in progress, sets and history per assignment.
+        articles = {}
+        for report in summaries:
+            for word in report["words"]:
+                article = {key: word.pop(key) for key in reports.ARTICLE_FIELDS if key in word}
+                articles[word["entry_id"]] = article
+        data["articles"] = articles
+        revision = salted_hmac(
+            "slovik.dashboard.v1",
+            api.renderer.render(request, data, response_status=200),
+            algorithm="sha256",
+        ).hexdigest()[:32]
+        if revision == filters.known:
+            return {"unchanged": True}
+        data["revision"] = revision
     return data
 
 

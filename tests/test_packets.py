@@ -283,3 +283,27 @@ def test_late_daily_limit_does_not_trap_phone(family):
     assert all(s["kind"] == "question" for s in updated["steps"])
     submit(child, updated, list(map(answer, updated["steps"])))
     assert child.get("me")["home"]["used"] == 1
+
+
+def test_compact_reports_roundtrip_and_revalidate(family):
+    parent, a, b, child, _ = family
+    parent.add([a, b], [WHEEL, GO], set_name="Слова")
+    path = "parent/dashboard?view=progress"
+    reference = parent.get(path)
+    path += "&compact=true"
+    result = parent.get(path)
+    revision = result.pop("revision")
+    articles = result.pop("articles")
+    assert len(articles) == 2
+    for report in result["reports"]:
+        for word in report["words"]:
+            word.update(articles[str(word["entry_id"])])
+    assert reference == result
+    conditional = path + "&known=" + revision
+    assert parent.get(conditional) == {"unchanged": True}
+    assert parent.get(conditional.replace("view=progress", "view=home"))["revision"] != revision
+    p = pack(child)
+    submit(child, p, list(map(answer, p["steps"])))
+    changed = parent.get(conditional)
+    assert changed["revision"] != revision and changed["reports"][0]["attempts"] == 4
+    child.get(conditional, status=403)

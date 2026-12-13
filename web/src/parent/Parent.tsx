@@ -34,6 +34,24 @@ const nav = [
 ] as const
 type Tab = (typeof nav)[number]['id']
 type Pair = { report: Report; word: ReportWord }
+type Dashboard = {
+  family: Family
+  reports: Report[]
+  sets: string[]
+  revision?: string
+  articles?: Record<string, Partial<ReportWord>>
+}
+function expand(data: Dashboard) {
+  const { articles, ...rest } = data
+  if (!articles) return rest
+  return {
+    ...rest,
+    reports: rest.reports.map((r) => ({
+      ...r,
+      words: r.words.map((w) => ({ ...articles[String(w.entry_id)], ...w })),
+    })),
+  }
+}
 const linked = location.hash.startsWith('#progress?')
   ? new URLSearchParams(location.hash.split('?')[1])
   : null
@@ -228,6 +246,9 @@ export default function Parent({ session }: { session: Login }) {
   const [activeMode, setMode] = useState<'active' | 'personal' | 'archive' | 'assigned'>('active')
   const [stamp, time] = useState('')
   const generation = useRef(0)
+  // This cache is scoped to the mounted, signed-in application. Never persist
+  // family reports in the learner's IndexedDB or in the service worker.
+  const recent = useRef(new Map<string, Dashboard>())
   const refresh = () => update((v) => v + 1)
   function navigate(t: Tab) {
     change(t)
@@ -283,17 +304,32 @@ export default function Parent({ session }: { session: Login }) {
           type: f.type,
           set_name: f.set_name,
         })
-        const {
-          family: info,
-          reports: newReports,
-          sets: newSets,
-        } = await request<{ family: Family; reports: Report[]; sets: string[] }>(
-          'parent/dashboard?' + params,
-        )
+        const key = params.toString()
+        const cacheable = tab !== 'access' && !plan
+        const saved = cacheable && recent.current.get(key)
+        if (saved) {
+          setReportView(tab)
+          setReports(saved.reports)
+        }
+        // The library and today's progress often have exactly the same rows.
+        // Reuse a different view only when the server confirms an exact match.
+        const basis = saved || (cacheable ? [...recent.current.values()].at(-1) : undefined)
+        if (cacheable) params.set('compact', 'true')
+        if (basis?.revision) params.set('known', basis.revision)
+        const raw = await request<Dashboard | { unchanged: true }>('parent/dashboard?' + params)
+        const result = 'unchanged' in raw ? basis : expand(raw)
+        if (!result) throw Error('Обновите отчёт')
+        const { family: info, reports: newReports, sets: newSets } = result
         if (!current()) return
         if (info.device_id !== session.device_id) {
           location.reload()
           return
+        }
+        if (cacheable && result.revision) {
+          const history = recent.current
+          history.delete(key)
+          history.set(key, result)
+          if (history.size > 6) history.delete(history.keys().next().value!)
         }
         setZone(info.timezone)
         setFamily(info)
