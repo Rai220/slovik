@@ -1,8 +1,8 @@
-const VERSION = 'd2d1e519f61e'
+const VERSION = 'f0b1410609f9'
 const ROLE = 'parent'
 const PREFIX = 'slovik-' + ROLE + '-'
 const SHELL = new URL('./', self.registration.scope).href
-const FILES = ["/slovik/parent/","/slovik/config.json","/slovik/parent/manifest.webmanifest","/slovik/parent/icon-192.png","/slovik/parent/icon-180.png","/slovik/parent/icon-512.png","/slovik/parent/maskable.png","/slovik/assets/parent-Crc5I7vY.js","/slovik/assets/parent-rlrFnOL1.css","/slovik/assets/word-D2bA4OlF.js","/slovik/assets/word--rX3clxx.css","/slovik/assets/mark-BQRW3EJx.svg","/slovik/assets/bird-BvHjp-OF.svg","/slovik/assets/nunito-cyrillic-wght-normal-CY6AOgYE.woff2","/slovik/assets/nunito-latin-wght-normal-BzFMHfZw.woff2"]
+const FILES = ["/slovik/parent/","/slovik/config.json","/slovik/parent/manifest.webmanifest","/slovik/parent/icon-192.png","/slovik/parent/icon-180.png","/slovik/parent/icon-512.png","/slovik/parent/maskable.png","/slovik/assets/parent-xat_FDrM.js","/slovik/assets/parent-wcgiUzCO.css","/slovik/assets/word-DJY6Ilbo.js","/slovik/assets/word--rX3clxx.css","/slovik/assets/mark-BQRW3EJx.svg","/slovik/assets/bird-BvHjp-OF.svg","/slovik/assets/nunito-cyrillic-wght-normal-CY6AOgYE.woff2","/slovik/assets/nunito-latin-wght-normal-BzFMHfZw.woff2"]
 self.addEventListener('install', (event) => {
   event.waitUntil(
     (async () => {
@@ -49,16 +49,36 @@ self.addEventListener('push', (event) => {
   if (ROLE !== 'child') return
   event.waitUntil(
     (async () => {
-      let n = 1
+      let payload = {}
       try {
-        n = Number(event.data.json().badge) || 1
+        payload = event.data.json() || {}
       } catch {}
+      // Do not display server-provided text, names or scores on a locked phone.
+      const common = { icon: './icon-192.png', badge: './icon-192.png' }
+      if (payload.kind === 'studied' || payload.kind === 'missing') {
+        const missing = payload.kind === 'missing'
+        return self.registration.showNotification('Словик · Семья', {
+          ...common,
+          body: missing
+            ? 'Сегодня ещё не все занимались. Проверьте, кому напомнить.'
+            : 'Кто-то из семьи уже позанимался. Нажмите, чтобы узнать, кто и когда.',
+          ...(missing ? { tag: 'slovik-family-missing' } : {}),
+          data: { section: 'activity' },
+        })
+      }
+      if (payload.kind === 'test') {
+        return self.registration.showNotification('Словик', {
+          ...common,
+          body: 'Проверка связи. Уведомления работают!',
+          tag: 'slovik-test',
+        })
+      }
+      const n = Number(payload.badge) || 1
       await Promise.all([
         self.registration.showNotification('Словик', {
+          ...common,
           body: 'Пора немного позаниматься!',
           tag: 'slovik-daily',
-          icon: './icon-192.png',
-          badge: './icon-192.png',
         }),
         self.navigator.setAppBadge?.(Math.max(1, n))?.catch(() => {}),
       ])
@@ -67,16 +87,17 @@ self.addEventListener('push', (event) => {
 })
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
+  const family = event.notification.data?.section === 'activity'
   event.waitUntil(
     (async () => {
       const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
       const existing = windows.find((c) => c.url.startsWith(SHELL))
       if (existing) {
         await existing.focus()
-        existing.postMessage({ type: 'refresh' })
+        existing.postMessage({ type: family ? 'show-family' : 'refresh' })
         return
       }
-      await self.clients.openWindow(SHELL)
+      await self.clients.openWindow(family ? SHELL + '#activity' : SHELL)
     })(),
   )
 })
