@@ -6,7 +6,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from trainer.models import Device, Family
-from trainer.security import code_text, revoke
+from trainer.security import code_text, parent_digest, revoke
 
 
 class Command(BaseCommand):
@@ -25,6 +25,8 @@ class Command(BaseCommand):
         secret = code_text(24)
         with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as file:
             file.write("-".join(secret[i : i + 4] for i in range(0, len(secret), 4)) + "\n")
-        Family.objects.update_or_create(id=1, defaults={"password": make_password(secret)})
-        revoke(Device.objects.filter(child=None))
+        Family.objects.update_or_create(
+            id=1, defaults={"password": make_password(secret), "key_digest": parent_digest(secret)}
+        )
+        revoke(Device.objects.filter(child=None, family_id=1))
         self.stdout.write("Ключ родителя сохранён в " + str(path))

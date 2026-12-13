@@ -48,6 +48,11 @@ export async function address() {
 const channel =
   typeof BroadcastChannel === 'undefined' ? undefined : new BroadcastChannel('slovik-auth-' + storeRole)
 channel?.addEventListener('message', () => location.reload())
+let boundDevice: number | undefined
+export function bindSession(session: Login, announce = false) {
+  boundDevice = session.device_id
+  if (announce) channel?.postMessage('login')
+}
 let clearing = false
 export async function clearSession() {
   if (clearing) return
@@ -76,7 +81,13 @@ export async function logout() {
   await clearSession()
 }
 export async function request<T>(path: string, body?: unknown, key?: string): Promise<T> {
-  const session = path === 'login' ? undefined : await get<Login>('login')
+  const session = ['login', 'family-invites/check', 'family-invites/activate'].includes(path)
+    ? undefined
+    : await get<Login>('login')
+  if (session && boundDevice !== undefined && session.device_id !== boundDevice) {
+    location.reload()
+    throw new Failure(409, 'В другой вкладке изменился профиль. Обновите приложение.')
+  }
   const headers: Record<string, string> = {}
   if (session) headers.Authorization = 'Bearer ' + session.token
   if (body !== undefined) headers['Content-Type'] = 'application/json'

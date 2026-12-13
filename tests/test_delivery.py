@@ -27,8 +27,12 @@ def test_pairing(family):
     token = stranger.post("login", {"code": code.lower(), "role": "child"})["token"]
     assert API(token).get("me")["home"]["id"] == a
     stranger.post("login", {"code": code, "role": "child"}, 401)
-    code = p.post(f"children/{a}/code")["code"]
-    with time_machine.travel(timezone.now() + timedelta(minutes=10, seconds=1), tick=False):
+    ticket = p.post(f"children/{a}/code")
+    assert ticket["expires"] is None
+    code = ticket["code"]
+    with time_machine.travel(timezone.now() + timedelta(days=800), tick=False):
+        later = stranger.post("login", {"code": code, "role": "child"})
+        assert API(later["token"]).get("me")["home"]["id"] == a
         stranger.post("login", {"code": code, "role": "child"}, 401)
         for _ in range(9):
             stranger.post("login", {"code": "12345678", "role": "child"}, 401)

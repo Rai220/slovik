@@ -20,7 +20,7 @@ class API:
 
     def get(self, path, status=200):
         r = self.client.get("/api/v1/" + path, headers=self.headers)
-        assert r.status_code == status, (path, r.status_code, r.content[:400])
+        assert r.status_code == status, (path,r.status_code,status)
         return r.json()
 
     def post(self, path, data=None, status=200, key=None):
@@ -33,7 +33,7 @@ class API:
             content_type="application/json",
             headers=headers,
         )
-        assert r.status_code == status, (path, r.status_code, r.content[:400])
+        assert r.status_code == status, (path,r.status_code,status)
         return r.json()
 
     def add(self, ids, items, **opts):

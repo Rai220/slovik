@@ -20,7 +20,14 @@ from trainer import storage
 def make(name, folder):
     with tempfile.TemporaryDirectory() as directory:
         data = Path(directory)
-        env = {**os.environ, "TRAINER_DATA": str(data), "TRAINER_ENV": "development"}
+        # Build the first login index with the same key that Modal will use.
+        signing_key = secrets.token_urlsafe(56)
+        env = {
+            **os.environ,
+            "TRAINER_DATA": str(data),
+            "TRAINER_ENV": "development",
+            "DJANGO_SECRET_KEY": signing_key,
+        }
         for args in [
             ["migrate", "--no-input"],
             ["init_push"],
@@ -28,7 +35,7 @@ def make(name, folder):
         ]:
             subprocess.run([sys.executable, "manage.py", *args], check=True, env=env)
         values = {
-            "DJANGO_SECRET_KEY": secrets.token_urlsafe(56),
+            "DJANGO_SECRET_KEY": signing_key,
             "VAULT_KEY": secrets.token_urlsafe(32),
             "VAPID_BASE64": base64.b64encode((data / "vapid.pem").read_bytes()).decode(),
             "TICK_AUTH": secrets.token_urlsafe(48),

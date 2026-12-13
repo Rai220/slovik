@@ -1,4 +1,5 @@
 export interface Profile {
+  has_code?: boolean
   activity_ids?: number[]
   adult?: boolean
   id: number

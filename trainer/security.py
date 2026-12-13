@@ -4,9 +4,10 @@ import json
 import re
 import secrets
 from datetime import timedelta
+from uuid import uuid4
 
 from django.conf import settings
-from django.contrib.auth.hashers import check_password
+from django.contrib.auth.hashers import check_password, make_password
 from django.db import transaction
 from django.http import JsonResponse
 from django.utils import timezone
@@ -14,7 +15,17 @@ from ninja.errors import HttpError
 from ninja.security import HttpBearer
 
 from . import policy
-from .models import AccessCode, AgentKey, Child, Device, FailedLogin, Family, Receipt, Subscription
+from .models import (
+    AccessCode,
+    AgentKey,
+    Child,
+    Device,
+    FailedLogin,
+    Family,
+    FamilyInvite,
+    Receipt,
+    Subscription,
+)
 
 ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 
@@ -31,12 +42,68 @@ def clean_code(code):
     return re.sub(r"[\s-]+", "", code.upper())
 
 
+def parent_digest(code):
+    return digest("parent:" + clean_code(code))
+
+
+def derived_code(purpose, nonce, length):
+    # Independent random nonces allow the issuing parent to retrieve a pending
+    # code without retaining plaintext. Login lookup uses a separate HMAC.
+    number = int(digest(f"pending:{purpose}:{nonce}"), 16)
+    text = ""
+    for _ in range(length):
+        number, index = divmod(number, len(ALPHABET))
+        text += ALPHABET[index]
+    return "-".join(text[i : i + 4] for i in range(0, length, 4))
+
+
 def issue(child):
-    AccessCode.objects.filter(child=child).delete()
-    code = code_text(8)
-    until = timezone.now() + policy.CODE_LIFETIME
-    AccessCode.objects.create(child=child, digest=digest(code), expires=until)
-    return {"code": f"{code[:4]}-{code[4:]}", "expires": until, "child_id": child.id}
+    while True:
+        nonce = uuid4()
+        code = derived_code("learner", nonce, 8)
+        lookup = digest(clean_code(code))
+        if not AccessCode.objects.filter(digest=lookup).exists():
+            break
+    AccessCode.objects.update_or_create(child=child, defaults={"digest": lookup, "nonce": nonce})
+    return {"code": code, "expires": None, "child_id": child.id}
+
+
+def existing_code(child):
+    entry = AccessCode.objects.filter(child=child).first()
+    if not entry:
+        raise HttpError(404, "Код уже использован или отозван")
+    if not entry.nonce:
+        raise HttpError(409, "Для кода из предыдущей версии доступна только замена или отзыв")
+    code = derived_code("learner", entry.nonce, 8)
+    if not hmac.compare_digest(digest(clean_code(code)), entry.digest):
+        raise HttpError(409, "Замените код входа")
+    return {"code": code, "expires": None, "child_id": child.id}
+
+
+def invite_digest(code):
+    return digest("family-invitation:" + clean_code(code))
+
+
+def invitation_info(item):
+    code = "FAM-" + derived_code("admin", item.pk, 24)
+    if not hmac.compare_digest(invite_digest(code), item.digest):
+        raise HttpError(404, "Приглашение недоступно")
+    return {"id": str(item.pk), "code": code, "link": f"{settings.FRONTEND_URL}/parent/#join={code}"}
+
+
+def new_invite(parent, note):
+    family = Family.objects.create(password=make_password(None))
+    item = FamilyInvite(issuer=parent.family, destination=family, note=note.strip())
+    item.digest = invite_digest("FAM-" + derived_code("admin", item.pk, 24))
+    item.save()
+    return invitation_info(item)
+
+
+def owner(request):
+    actor = require(request, "parent")
+    if not actor.family.can_invite:
+        raise HttpError(403, "Приглашения выдаёт владелец установки")
+    return actor
 
 
 def revoke(devices):
@@ -47,45 +114,110 @@ def revoke(devices):
     devices.update(revoked=True)
 
 
-def login(request, data):
-    now = timezone.now()
+def throttle(request):
     address = request.META.get("REMOTE_ADDR", "local")
     if settings.TRUST_PROXY:
         address = request.headers.get("X-Forwarded-For", address).split(",")[-1].strip()
     fp = digest(f"attempt:{address}")
-    with transaction.atomic():
-        FailedLogin.objects.filter(at__lt=now - timedelta(minutes=10)).delete()
-        if FailedLogin.objects.filter(fingerprint=fp).count() >= 10 or FailedLogin.objects.count() >= 60:
-            return JsonResponse({"detail": "Слишком много попыток. Подождите 10 минут."}, status=429)
-        raw = clean_code(data.code)
-        child = None
-        family = Family.objects.first()
-        valid = False
-        if family and data.role == "child" and len(raw) == 8:
-            ticket = (
-                AccessCode.objects.select_related("child")
-                .filter(digest=digest(raw), expires__gt=now, child__active=True)
-                .first()
-            )
-            if ticket:
-                child = ticket.child
-                ticket.delete()
-                valid = True
-        elif family and data.role == "parent":
-            valid = check_password(raw, family.password)
-        if not valid:
-            FailedLogin.objects.create(fingerprint=fp)
-            return JsonResponse({"detail": "Код неверный или срок его действия истёк."}, status=401)
-        FailedLogin.objects.filter(fingerprint=fp).delete()
-        token = "sd_" + secrets.token_urlsafe(36)
-        device = Device.objects.create(
-            family=family,
-            child=child,
-            digest=digest(token),
-            label=data.device.strip() or "Устройство",
-            expires=now + policy.DEVICE_LIFETIME,
+    FailedLogin.objects.filter(at__lt=timezone.now() - timedelta(minutes=10)).delete()
+    if FailedLogin.objects.filter(fingerprint=fp).count() >= 10 or FailedLogin.objects.count() >= 60:
+        raise HttpError(429, "Слишком много попыток. Подождите 10 минут.")
+    return fp
+
+
+def invalid(fp, message):
+    FailedLogin.objects.create(fingerprint=fp)
+    return JsonResponse({"detail": message}, status=401)
+
+
+def start_device(family, child, label, fp):
+    FailedLogin.objects.filter(fingerprint=fp).delete()
+    token = "sd_" + secrets.token_urlsafe(36)
+    device = Device.objects.create(
+        family=family,
+        child=child,
+        digest=digest(token),
+        label=label.strip() or "Устройство",
+        expires=timezone.now() + policy.DEVICE_LIFETIME,
+    )
+    return {"token": token, "device_id": device.id, "role": device.role, "child_id": device.child_id}
+
+
+def parent_by_key(raw):
+    if len(raw) != 24:
+        return None
+    lookup = parent_digest(raw)
+    family = Family.objects.filter(key_digest=lookup).first()
+    if not family:
+        # Before separate families, only family #1 existed. Its lookup is populated
+        # on the first successful login without needing a plaintext key or rotation.
+        family = Family.objects.filter(pk=1, key_digest__isnull=True).first()
+    if not family or not check_password(raw, family.password):
+        return None
+    if not family.key_digest:
+        family.key_digest = lookup
+        family.save(update_fields=["key_digest"])
+    return family
+
+
+@transaction.atomic
+def activate(request, data):
+    fp = throttle(request)
+    invite = (
+        FamilyInvite.objects.select_related("destination")
+        .filter(digest=invite_digest(data.invite), destination__key_digest__isnull=True)
+        .first()
+    )
+    if not invite:
+        return invalid(
+            fp,
+            "Приглашение не найдено, отозвано или уже использовано. Если вы сохранили ключ, войдите с ним.",
         )
-        return {"token": token, "device_id": device.id, "role": device.role, "child_id": device.child_id}
+    raw = clean_code(data.key)
+    if (
+        not re.fullmatch(f"[{ALPHABET}]{{24}}", raw)
+        or len(set(raw)) < 5
+        or raw == clean_code(data.invite).removeprefix("FAM")
+        or parent_by_key(raw)
+    ):
+        return invalid(fp, "Не удалось принять ключ. Создайте новый в этом браузере.")
+    family = invite.destination
+    # SQLite uses BEGIN IMMEDIATE. The consumed token is deleted in the same
+    # transaction as the key assignment and first session.
+    affected = Family.objects.filter(id=family.pk, key_digest__isnull=True).update(
+        password=make_password(raw), key_digest=parent_digest(raw)
+    )
+    if affected != 1:
+        raise HttpError(409, "Приглашение уже использовано")
+    invite.delete()
+    return start_device(family, None, data.device, fp)
+
+
+@transaction.atomic
+def login(request, data):
+    fp = throttle(request)
+    raw = clean_code(data.code)
+    if data.role == "child" and len(raw) == 8:
+        ticket = (
+            AccessCode.objects.select_related("child__family")
+            .filter(digest=digest(raw), child__active=True)
+            .first()
+        )
+        if ticket:
+            child = ticket.child
+            consumed = AccessCode.objects.filter(pk=ticket.pk, digest=ticket.digest).delete()[0]
+            if consumed == 1:
+                return start_device(child.family, child, data.device, fp)
+    elif data.role == "parent":
+        family = parent_by_key(raw)
+        if family:
+            return start_device(family, None, data.device, fp)
+    return invalid(
+        fp,
+        "Код неверный, уже использован или заменён."
+        if data.role == "child"
+        else "Родительский ключ неверный.",
+    )
 
 
 class Access(HttpBearer):
@@ -97,11 +229,13 @@ class Access(HttpBearer):
         if not token.startswith("sd_"):
             return None
         device = (
-            Device.objects.select_related("child")
+            Device.objects.select_related("child", "family")
             .filter(digest=digest(token), revoked=False, expires__gt=timezone.now())
             .first()
         )
-        if not device or (device.child and not device.child.active):
+        if not device or (
+            device.child and (not device.child.active or device.child.family_id != device.family_id)
+        ):
             return None
         if device.seen < timezone.now() - timedelta(minutes=15):
             device.seen = timezone.now()
@@ -119,7 +253,7 @@ def require(request, *roles):
 def profiles(request, permission="read"):
     actor = request.auth
     if actor.role == "child":
-        return Child.objects.filter(pk=actor.child_id, active=True)
+        return Child.objects.filter(pk=actor.child_id, family_id=actor.family_id, active=True)
     if actor.role == "hermes":
         if permission and not getattr(actor, permission):
             raise HttpError(403, "У ключа нет нужных прав")

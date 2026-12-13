@@ -981,3 +981,56 @@ html {
     margin-top: 1px;
   }
 }
+.new-parent-key {
+  background: #f0f3ff;
+  border: 1px solid #d8e0ff;
+  border-radius: 18px;
+  padding: 17px;
+}
+.personal-key {
+  font:
+    700 19px/1.5 ui-monospace,
+    monospace;
+  user-select: all;
+  letter-spacing: 0.04em;
+  word-break: normal;
+  overflow-wrap: normal;
+  white-space: normal;
+  color: var(--deep);
+}
+.new-parent-key .soft {
+  background: white;
+}
+.join-warning {
+  max-width: 520px;
+}
+.setup-family .auth-content {
+  padding-block: 36px;
+}
+.setup-family .check {
+  min-height: 44px;
+}
+@media (max-width: 760px) {
+  .setup-family .art {
+    align-items: flex-start;
+    padding-bottom: 18px;
+    border-radius: 0 0 28px 28px;
+  }
+  .setup-family .art .bird,
+  .setup-family .art .art-text {
+    display: none;
+  }
+  .setup-family .auth-content {
+    padding-block: 23px;
+    gap: 13px;
+  }
+  .personal-key {
+    font-size: 18px;
+  }
+  .new-parent-key {
+    padding: 13px;
+  }
+  .join-warning {
+    margin: 16px;
+  }
+}

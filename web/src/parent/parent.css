@@ -784,3 +784,17 @@
   padding-block: 14px;
   border-block: 1px solid var(--line);
 }
+.invites h2 svg {
+  color: var(--blue);
+  flex: none;
+}
+.invitation-url,
+.invitation-code {
+  font-size: 15px;
+  padding: 14px;
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+.invitation-code {
+  font-weight: 700;
+}

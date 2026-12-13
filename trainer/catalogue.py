@@ -137,7 +137,11 @@ def edit_entry(entry, item, author):
     if data["type"] != entry.data["type"]:
         raise HttpError(422, "Создайте отдельную статью другого типа")
     key = fingerprint(data)
-    if Entry.objects.filter(scope=entry.scope, fingerprint=key).exclude(id=entry.id).exists():
+    if (
+        Entry.objects.filter(family_id=entry.family_id, scope=entry.scope, fingerprint=key)
+        .exclude(id=entry.id)
+        .exists()
+    ):
         raise HttpError(409, "Такое значение уже есть в словаре")
     if entry.data == data:
         return {"version": entry.version}
@@ -167,6 +171,8 @@ def archive(assignment, active):
 
 
 def attach(child, entry, source, set_name=""):
+    if entry.family_id != child.family_id or entry.scope not in (0, child.pk):
+        raise HttpError(404, "Статья недоступна")
     required = source != "child"
     assignment = Assignment.objects.filter(child=child, entry=entry).first()
     if assignment is None and required:
@@ -231,6 +237,9 @@ def validate_batch(items, children):
 
 
 def batch(items, children, source, author, set_name="", dry_run=True):
+    if not children or len({c.family_id for c in children}) != 1:
+        raise HttpError(403, "Выберите профили одной семьи")
+    family_id = children[0].family_id
     parsed, errors = validate_batch(items, children)
     report = {
         c.id: {"child_id": c.id, "assigned": 0, "already_assigned": 0, "promoted": 0} for c in children
@@ -248,12 +257,14 @@ def batch(items, children, source, author, set_name="", dry_run=True):
     known = set()
     for line, data, draft in parsed:
         key = fingerprint(data)
-        entry = Entry.objects.filter(fingerprint=key, scope=0).first()
+        entry = Entry.objects.filter(family_id=family_id, fingerprint=key, scope=0).first()
         is_new = key not in known and entry is None
         if is_new:
             summary["created_entries"] += 1
             if not dry_run:
-                entry = Entry.objects.create(fingerprint=key, data=data, author=author)
+                entry = Entry.objects.create(
+                    family_id=family_id, fingerprint=key, data=data, author=author
+                )
         known.add(key)
         added = 0
         promoted = 0
@@ -321,7 +332,9 @@ def personal_batch(child, items, author, deferred=False):
             continue
         key = fingerprint(data)
         entry = (
-            Entry.objects.filter(Q(scope=0) | Q(scope=child.id), fingerprint=key)
+            Entry.objects.filter(
+                Q(scope=0) | Q(scope=child.id), family_id=child.family_id, fingerprint=key
+            )
             .order_by("scope")
             .first()
         )
@@ -330,7 +343,9 @@ def personal_batch(child, items, author, deferred=False):
             result["existing"] += 1
             continue
         if entry is None:
-            entry = Entry.objects.create(fingerprint=key, scope=child.id, data=data, author=author)
+            entry = Entry.objects.create(
+                family_id=child.family_id, fingerprint=key, scope=child.id, data=data, author=author
+            )
         assignment, _ = attach(child, entry, "child")
         Inbox.objects.create(child=child, kind="added", data=data, assignment=assignment)
         result["added"] += 1

@@ -31,7 +31,7 @@ def verify(blob, secret):
             counts["open_questions"] = conn.execute(
                 "SELECT COUNT(*) FROM trainer_question WHERE status='open'"
             ).fetchone()[0]
-            if counts["family"] != 1:
+            if counts["family"] < 1 or not conn.execute("SELECT 1 FROM trainer_family WHERE id=1").fetchone():
                 raise RuntimeError("Unexpected database")
             schedule = [
                 row[0]

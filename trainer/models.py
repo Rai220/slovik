@@ -8,13 +8,35 @@ from . import policy
 
 
 class Family(models.Model):
-    """Single family. The only parent credential is provisioned out of band."""
+    """An independent tenant with one parent key and any number of devices."""
+
+    key_digest = models.CharField(max_length=64, unique=True, null=True)
 
     password = models.CharField(max_length=255)
     created = models.DateTimeField(default=timezone.now)
 
+    @property
+    def can_invite(self):
+        # The installation owner can issue invitations but has no access to other tenants.
+        return self.pk == 1
+
+
+class FamilyInvite(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    issuer = models.ForeignKey(Family, on_delete=models.PROTECT, related_name="pending_invitations")
+    destination = models.OneToOneField(
+        Family, on_delete=models.CASCADE, related_name="pending_activation"
+    )
+    digest = models.CharField(max_length=64, unique=True)
+    note = models.CharField(max_length=70, blank=True)
+    created = models.DateTimeField(default=timezone.now)
+
     class Meta:
-        constraints = [models.CheckConstraint(condition=Q(id=1), name="single_household")]
+        constraints = [
+            models.CheckConstraint(
+                condition=~Q(issuer=models.F("destination")), name="distinct_invitation_destination"
+            )
+        ]
 
 
 class Child(models.Model):
@@ -42,9 +64,9 @@ class Child(models.Model):
 
 
 class AccessCode(models.Model):
+    nonce = models.UUIDField(null=True)
     digest = models.CharField(max_length=64, unique=True)
-    child = models.ForeignKey(Child, on_delete=models.CASCADE)
-    expires = models.DateTimeField()
+    child = models.OneToOneField(Child, on_delete=models.CASCADE)
 
 
 class FailedLogin(models.Model):
@@ -94,7 +116,8 @@ class Receipt(models.Model):
 
 
 class Entry(models.Model):
-    # scope=0 is the approved catalogue. Private entries do not leak across children.
+    # scope=0 is approved only within this family. Other entries belong to one child.
+    family = models.ForeignKey(Family, on_delete=models.PROTECT)
     scope = models.PositiveBigIntegerField(default=0)
     fingerprint = models.CharField(max_length=64)
     data = models.JSONField()
@@ -104,7 +127,9 @@ class Entry(models.Model):
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(fields=["scope", "fingerprint"], name="single_sense_per_scope")
+            models.UniqueConstraint(
+                fields=["family", "scope", "fingerprint"], name="family_sense_per_scope"
+            )
         ]
 
 

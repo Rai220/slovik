@@ -11,9 +11,11 @@ import {
 } from 'lucide-react'
 import { dateTime, logout, message, post, request, uid } from '../api'
 import type { Notice, Profile } from '../types'
+import Invitations from './Invitations'
 import { Copy, Dialog, InfoInstall, Spinner, Status } from '../shared'
 
 export type Family = {
+  can_invite?: boolean
   profiles: Profile[]
   timezone: string
   device_id: number
@@ -80,7 +82,7 @@ export function Recipients({
 interface PairInfo {
   child_id: number
   code: string
-  expires: string
+  expires: null
 }
 export function ProfileDialog({
   family,
@@ -97,16 +99,55 @@ export function ProfileDialog({
 }) {
   const [fields, update] = useState(initial ?? { ...family.defaults, id: 0, name: '' })
   const [code, setCode] = useState<PairInfo>()
+  const [manageCode, setManageCode] = useState(pair)
+  const [changed, setChanged] = useState(false)
+  function finish() {
+    if (busy) return
+    if (changed) saved(fields.id)
+    close()
+  }
+  async function cancelCode() {
+    wait(true)
+    warn('')
+    try {
+      await post('children/' + fields.id + '/code/revoke')
+      saved(fields.id)
+      close()
+    } catch (e) {
+      warn(message(e))
+    } finally {
+      wait(false)
+    }
+  }
+  function showCode() {
+    setManageCode(true)
+    if (fields.has_code) void readCode(fields.id)
+    else void issue(fields.id)
+  }
+  async function readCode(id: number) {
+    wait(true)
+    warn('')
+    try {
+      setCode(await request<PairInfo>('children/' + id + '/code'))
+    } catch (e) {
+      warn(message(e))
+    } finally {
+      wait(false)
+    }
+  }
   const [busy, wait] = useState(false)
   const [error, warn] = useState('')
   const [archive, confirm] = useState(false)
   const [operation] = useState(uid)
   const childLink = new URL('../child/', location.href).href
   async function issue(id: number) {
+    setManageCode(true)
+    setCode(undefined)
     wait(true)
     warn('')
     try {
       setCode(await post<PairInfo>('children/' + id + '/code'))
+      setChanged(true)
     } catch (e) {
       warn(message(e))
     } finally {
@@ -114,7 +155,10 @@ export function ProfileDialog({
     }
   }
   useEffect(() => {
-    if (pair && initial) void issue(initial.id)
+    if (pair && initial) {
+      if (initial.has_code) void readCode(initial.id)
+      else void issue(initial.id)
+    }
   }, [pair, initial])
   async function save() {
     wait(true)
@@ -159,30 +203,29 @@ export function ProfileDialog({
     <Dialog
       title={
         code
-          ? 'Вход для ребёнка'
-          : archive
-            ? 'Приостановить доступ?'
-            : fields.id
-              ? 'Настройки профиля'
-              : 'Новый профиль'
+          ? 'Вход в тренажёр'
+          : manageCode
+            ? 'Код входа'
+            : archive
+              ? 'Приостановить доступ?'
+              : fields.id
+                ? 'Настройки профиля'
+                : 'Новый профиль'
       }
-      close={() => {
-        if (!busy) close()
-      }}
+      close={finish}
     >
       {code ? (
         <div className="stack">
           <p>
-            Откройте детское приложение на телефоне, добавьте на экран «Домой» и введите код для профиля{' '}
-            <b>{fields.name}</b>.
+            Откройте тренажёр на телефоне и введите код для профиля <b>{fields.name}</b>.
           </p>
           <div className="pair">
             <strong>{code.code}</strong>
-            <small>Одно использование · до {dateTime(code.expires, false)}</small>
+            <small>Без срока действия · Один вход</small>
             <Copy value={code.code} label="Скопировать код" />
           </div>
           <div className="stack tight">
-            <b>Ссылка на детское приложение</b>
+            <b>Ссылка на тренажёр</b>
             <a className="break" href={childLink} rel="noreferrer" target="_blank">
               {childLink}
             </a>
@@ -190,13 +233,42 @@ export function ProfileDialog({
           </div>
           <Status text={error} />
           <div className="actions">
-            <button className="primary grow" onClick={close}>
+            <button className="primary grow" onClick={finish}>
               Готово
             </button>
             <button className="outline" disabled={busy} onClick={() => issue(fields.id)}>
-              Новый код
+              Заменить код
             </button>
           </div>
+          <small>Новый код заменит этот. Уже подключённые устройства останутся в системе.</small>
+          <button type="button" className="danger" disabled={busy} onClick={cancelCode}>
+            Отозвать код
+          </button>
+        </div>
+      ) : manageCode ? (
+        <div className="stack">
+          {busy ? (
+            <Spinner />
+          ) : fields.has_code ? (
+            <>
+              <p>Для профиля «{fields.name}» уже выдан бессрочный код. Он подходит для одного входа.</p>
+              <p>Если код потерян, замените его. Старый сразу перестанет действовать.</p>
+              <button className="primary" onClick={() => issue(fields.id)}>
+                Заменить код
+              </button>
+              <button className="danger" onClick={cancelCode}>
+                Отозвать код
+              </button>
+            </>
+          ) : (
+            <button className="primary" onClick={() => issue(fields.id)}>
+              Получить код входа
+            </button>
+          )}
+          <button className="outline" onClick={finish} disabled={busy}>
+            Закрыть окно
+          </button>
+          <Status text={error} />
         </div>
       ) : archive ? (
         <div className="stack">
@@ -341,9 +413,9 @@ export function ProfileDialog({
           </button>
           {fields.id > 0 && (
             <>
-              <button type="button" className="soft" disabled={busy} onClick={() => issue(fields.id)}>
+              <button type="button" className="soft" disabled={busy} onClick={showCode}>
                 <KeyRound />
-                Получить код входа
+                {fields.has_code ? 'Управлять кодом входа' : 'Получить код входа'}
               </button>
               <button type="button" className="subtle" disabled={busy} onClick={() => confirm(true)}>
                 <Archive />
@@ -527,6 +599,7 @@ export function Access({ family, refresh }: { family: Family; refresh: () => voi
         ))}
         <InfoInstall />
       </section>
+      {family.can_invite && <Invitations revision={family} />}
       <section className="panel stack">
         <div className="spread wrap">
           <h2 className="row">

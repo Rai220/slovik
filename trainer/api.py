@@ -1,4 +1,5 @@
 import secrets
+from uuid import UUID
 
 from django.conf import settings
 from django.db import transaction
@@ -16,6 +17,7 @@ from .models import (
     Child,
     Device,
     Entry,
+    FamilyInvite,
     Inbox,
     Lesson,
     OralCheck,
@@ -27,7 +29,7 @@ from .security import once, principal, profiles, recipients, require, target
 
 api = FamilyAPI(
     title="Словик · Семейный тренажёр",
-    version="1.0.0",
+    version="1.1.0",
     auth=security.Access(),
     docs_url=None,
     description="Используйте Authorization: Bearer. Для записи импорта передавайте Idempotency-Key. Доступ ограничен выданными профилями. Ошибки 400 — формат, 401 — вход, 403 — права, 404 — объект, 409 — конфликт, 422 — поля, 429 — лимит.",
@@ -51,12 +53,12 @@ def reject(errors):
 
 @api.get("/health", auth=None, tags=["Сервис"])
 def health(request):
-    return {"ok": True, "version": "1.0"}
+    return {"ok": True, "version": "1.1"}
 
 
 @api.post("/login", auth=None, tags=["Доступ"])
 def login(request, payload: schemas.Login):
-    """Привязать устройство одноразовым кодом ребёнка или ключом родителя."""
+    """Привязать устройство бессрочным одноразовым кодом ученика или личным ключом родителя."""
     return security.login(request, payload)
 
 
@@ -146,6 +148,108 @@ def pair(request, child_id: int):
     return security.issue(target(request, child_id))
 
 
+@api.get("/children/{child_id}/code", tags=["Доступ"])
+def read_code(request, child_id: int):
+    require(request, "parent")
+    return security.existing_code(target(request, child_id))
+
+
+@api.post("/children/{child_id}/code/revoke", tags=["Доступ"])
+@transaction.atomic
+def cancel_code(request, child_id: int):
+    """Отменить неиспользованный код, не завершая уже открытые сеансы."""
+    require(request, "parent")
+    AccessCode.objects.filter(child=target(request, child_id)).delete()
+    return {"ok": True}
+
+
+@api.post("/children/{child_id}/discard-empty", tags=["Профили"])
+@transaction.atomic
+def discard_empty(request, child_id: int, payload: schemas.EmptyProfile):
+    """Удалить только отключённый пустой профиль, созданный по ошибке."""
+    parent = require(request, "parent")
+    child = Child.objects.filter(
+        pk=child_id, active=False, family_id=parent.family_id, name=payload.name
+    ).first()
+    if not child:
+        raise HttpError(404, "Профиль недоступен")
+    if (
+        child.assignments.exists()
+        or child.inbox.exists()
+        or child.device_set.filter(revoked=False).exists()
+        or Entry.objects.filter(family_id=parent.family_id, scope=child.id).exists()
+        or child.lesson_set.exists()
+        or child.oralcheck_set.exists()
+        or child.attempt_set.exists()
+        or child.question_set.exists()
+        or child.card_set.exists()
+    ):
+        raise HttpError(409, "Профиль содержит данные и останется приостановленным")
+    child.delete()
+    return {"ok": True}
+
+
+@api.get("/family-invites", tags=["Семьи"])
+def pending_invites(request):
+    """Только ещё не использованные приглашения. Действующие семьи не перечисляются."""
+    actor = security.owner(request)
+    return list(actor.family.pending_invitations.order_by("-created").values("id", "note", "created"))
+
+
+@api.post("/family-invites", tags=["Семьи"])
+@transaction.atomic
+def create_family(request, payload: schemas.NewFamilyInvite):
+    """Создать отдельную семью с одноразовым приглашением без срока действия."""
+    return security.new_invite(security.owner(request), payload.note)
+
+
+@api.get("/family-invites/{invite_id}/link", tags=["Семьи"])
+def pending_link(request, invite_id: UUID):
+    actor = security.owner(request)
+    pending = actor.family.pending_invitations.filter(
+        pk=invite_id, destination__key_digest__isnull=True
+    ).first()
+    if not pending:
+        raise HttpError(404, "Приглашение уже использовано или отозвано")
+    return security.invitation_info(pending)
+
+
+@api.post("/family-invites/{invite_id}/cancel", tags=["Семьи"])
+@transaction.atomic
+def cancel_invite(request, invite_id: UUID):
+    parent = security.owner(request)
+    pending = (
+        FamilyInvite.objects.select_related("destination")
+        .filter(pk=invite_id, issuer_id=parent.family_id, destination__key_digest__isnull=True)
+        .first()
+    )
+    if not pending:
+        raise HttpError(404, "Неиспользованное приглашение не найдено")
+    pending.destination.delete()
+    return {"ok": True}
+
+
+@api.post("/family-invites/check", auth=None, tags=["Семьи"])
+@transaction.atomic
+def check_invite(request, payload: schemas.InspectFamilyInvite):
+    """Проверить приглашение без активации или выдачи чьих-либо данных."""
+    fp = security.throttle(request)
+    if not FamilyInvite.objects.filter(
+        digest=security.invite_digest(payload.invite), destination__key_digest__isnull=True
+    ).exists():
+        return security.invalid(
+            fp,
+            "Приглашение отозвано, уже использовано или неверно. Для повторного входа используйте личный ключ.",
+        )
+    return {"valid": True}
+
+
+@api.post("/family-invites/activate", auth=None, tags=["Семьи"])
+def activate_family(request, payload: schemas.ActivateFamily):
+    """Привязать ключ нового администратора. Необходим выданный владельцем код."""
+    return security.activate(request, payload)
+
+
 @api.get("/devices", tags=["Доступ"])
 def devices(request):
     parent = require(request, "parent")
@@ -189,7 +293,9 @@ def keys(request):
         {
             "id": key.id,
             "name": key.name,
-            "child_ids": list(key.children.values_list("id", flat=True)),
+            "child_ids": list(
+                key.children.filter(family_id=parent.family_id).values_list("id", flat=True)
+            ),
             "read": key.read,
             "write": key.write,
             "created": key.created,
@@ -257,7 +363,7 @@ def raw_item(data):
 @transaction.atomic
 def assign(request, payload: schemas.Assign):
     kids = recipients(request, payload.child_ids)
-    entries = Entry.objects.filter(scope=0).in_bulk(payload.entry_ids)
+    entries = Entry.objects.filter(family_id=request.auth.family_id, scope=0).in_bulk(payload.entry_ids)
     if len(entries) != len(set(payload.entry_ids)):
         raise HttpError(404, "Статья недоступна")
     return batch_result(request, payload, kids, [raw_item(entries[i].data) for i in payload.entry_ids])
@@ -268,7 +374,7 @@ def catalogue_list(request):
     require(request, "parent")
     return [
         {"id": entry.id, "scope": entry.scope, **entry.data, "version": entry.version}
-        for entry in Entry.objects.filter(scope=0).order_by("-created")
+        for entry in Entry.objects.filter(family_id=request.auth.family_id, scope=0).order_by("-created")
     ]
 
 
@@ -276,7 +382,7 @@ def catalogue_list(request):
 @transaction.atomic
 def edit(request, entry_id: int, payload: schemas.Word):
     require(request, "parent")
-    entry = Entry.objects.filter(pk=entry_id).first()
+    entry = Entry.objects.filter(family_id=request.auth.family_id, pk=entry_id).first()
     if not entry:
         raise HttpError(404, "Статья недоступна")
     try:
@@ -521,12 +627,16 @@ def parent_state(request):
         "profiles": [
             {
                 **profile_info(c),
+                "has_code": c.has_code,
                 "activity_ids": list(activity.learner_scope(c).values_list("id", flat=True))
                 if c.adult
                 else [],
             }
-            for c in profiles(request).order_by("id")
+            for c in profiles(request)
+            .annotate(has_code=Exists(AccessCode.objects.filter(child_id=OuterRef("pk"))))
+            .order_by("id")
         ],
+        "can_invite": parent.family.can_invite,
         "inbox": inbox(request),
         "timezone": settings.TIME_ZONE,
         "device_id": parent.id,

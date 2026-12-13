@@ -173,6 +173,7 @@ export default function Child({ session }: { session: Login }) {
   const [notice, notify] = useState<Result[]>([])
   const [synching, spin] = useState(false)
   const lock = useRef(false)
+  const refreshRequested = useRef(false)
   const current = useRef<OfflineState | undefined>(undefined)
   const progress = useRef<Step | null>(null)
   const active = useRef(true)
@@ -225,7 +226,13 @@ export default function Child({ session }: { session: Login }) {
     return n
   }
   async function refresh() {
-    if (lock.current || !active.current) return
+    if (!active.current) return
+    // A reconnect can arrive while the first offline render still owns the lock.
+    // Coalesce refreshes, but never lose the last online event.
+    if (lock.current) {
+      refreshRequested.current = true
+      return
+    }
     lock.current = true
     spin(true)
     warn('')
@@ -248,6 +255,10 @@ export default function Child({ session }: { session: Login }) {
     } finally {
       spin(false)
       lock.current = false
+      if (refreshRequested.current) {
+        refreshRequested.current = false
+        if (navigator.onLine && active.current) void refresh()
+      }
     }
   }
   useEffect(() => {
@@ -299,10 +310,16 @@ export default function Child({ session }: { session: Login }) {
   }, [])
   useEffect(() => {
     if (!disconnected) return
-    const timer = setInterval(() => {
-      if (document.visibilityState === 'visible' && navigator.onLine) void refresh()
-    }, 18000)
-    return () => clearInterval(timer)
+    const retry = () => {
+      if (document.visibilityState === 'visible' && navigator.onLine && !lock.current) void refresh()
+    }
+    // Some WebKit versions do not emit online after restoring an offline page.
+    const initial = setTimeout(retry, 1800)
+    const timer = setInterval(retry, 18000)
+    return () => {
+      clearTimeout(initial)
+      clearInterval(timer)
+    }
   }, [disconnected])
   async function useReserve() {
     const st = current.current

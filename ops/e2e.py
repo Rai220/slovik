@@ -104,7 +104,7 @@ def main():
             cmd([sys.executable, "manage.py", *args], env)
         cmd(["npm", "run", "build"], env, ROOT / "web")
         with servers(env, ROOT / "tmp" / "http-e2e.log"):
-            for name in ["family", "child", "adult", "resume", "activity"]:
+            for name in ["family", "child", "adult", "resume", "activity", "households"]:
                 cmd(["node", f"tests/{name}.mjs"], env, ROOT / "web")
 
 

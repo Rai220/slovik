@@ -160,3 +160,20 @@ class RevealChoice(Body):
 class ConfirmChoice(Body):
     question_id: str = Field(max_length=40)
     mistake: bool = False
+
+
+class NewFamilyInvite(Body):
+    note: str = Field(default="", max_length=70)
+
+
+class InspectFamilyInvite(Body):
+    invite: str = Field(min_length=1, max_length=90)
+
+
+class ActivateFamily(InspectFamilyInvite):
+    key: str = Field(min_length=1, max_length=80)
+    device: str = Field(default="Браузер", max_length=70)
+
+
+class EmptyProfile(Body):
+    name: str = Field(min_length=1, max_length=50)

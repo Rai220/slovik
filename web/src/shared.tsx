@@ -16,7 +16,17 @@ import {
   Volume2,
   X,
 } from 'lucide-react'
-import { database, deviceLabel, get, initWorker, message, post, put, role, type Login } from './api'
+import {
+  bindSession,
+  database,
+  deviceLabel,
+  get,
+  initWorker,
+  message,
+  post,
+  role,
+  type Login,
+} from './api'
 import mark from './mark.svg'
 import bird from './bird.svg'
 import './style.css'
@@ -178,7 +188,146 @@ export function InfoInstall({ open = false }: { open?: boolean }) {
     </details>
   )
 }
-function SignIn({ onLogin }: { onLogin: (l: Login) => void }) {
+// Fragments are excluded from requests to the static host. Remove the invitation
+// from browser history before showing anything, and never persist it in IndexedDB.
+function takeInvitation() {
+  if (role !== 'parent' || !location.hash.startsWith('#join=')) return ''
+  const token = new URLSearchParams(location.hash.slice(1)).get('join') ?? ''
+  history.replaceState(null, '', location.pathname + location.search)
+  return token
+}
+let invitationOnOpen = takeInvitation()
+
+function freshParentKey() {
+  const alphabet = '23456789ABCDEFGHJKMNPQRSTUVWXYZ'
+  const limit = Math.floor(256 / alphabet.length) * alphabet.length
+  let value = ''
+  while (value.length < 24) {
+    for (const b of crypto.getRandomValues(new Uint8Array(32))) {
+      if (b < limit) value += alphabet[b % alphabet.length]
+      if (value.length === 24) break
+    }
+  }
+  return value.match(/.{4}/g)!.join('-')
+}
+
+async function remember(session: Login, onLogin: (s: Login) => void) {
+  const db = await database
+  const tx = db.transaction('state', 'readwrite')
+  await tx.store.clear()
+  await tx.store.put(session, 'login')
+  await tx.done
+  bindSession(session, true)
+  navigator.storage?.persist?.().catch(() => {})
+  onLogin(session)
+}
+
+function JoinFamily({
+  invite,
+  onLogin,
+  back,
+}: {
+  invite: string
+  onLogin: (s: Login) => void
+  back: () => void
+}) {
+  const [secret, setSecret] = useState('')
+  const [saved, mark] = useState(false)
+  const [busy, wait] = useState(true)
+  const [error, warn] = useState('')
+  const [checked, setChecked] = useState(false)
+  useEffect(() => {
+    let mounted = true
+    post('family-invites/check', { invite })
+      .then(() => {
+        if (mounted) {
+          setSecret(freshParentKey())
+          setChecked(true)
+        }
+      })
+      .catch((e) => {
+        if (mounted) warn(message(e))
+      })
+      .finally(() => {
+        if (mounted) wait(false)
+      })
+    return () => {
+      mounted = false
+    }
+  }, [invite])
+  async function claim() {
+    if (!saved || busy || !checked) return
+    wait(true)
+    warn('')
+    try {
+      if (await get<Login>('login'))
+        throw Error(
+          'В другой вкладке уже выполнен вход. Откройте приглашение в отдельном профиле браузера.',
+        )
+      const session = await post<Login>('family-invites/activate', {
+        invite,
+        key: secret,
+        device: deviceLabel(),
+      })
+      await remember(session, onLogin)
+    } catch (e) {
+      warn(message(e) + ' Если активация уже завершилась, войдите с сохранённым ключом.')
+    } finally {
+      wait(false)
+    }
+  }
+  return (
+    <main className="signin parent">
+      <section className="auth-panel setup-family">
+        <div className="art">
+          <Brand />
+          <Bird />
+          <div className="art-text">Своя семья в Словике</div>
+        </div>
+        <div className="auth-content stack">
+          <h1>Ваша семья</h1>
+          {busy && !checked && (
+            <div className="row">
+              <Spinner />
+              Проверяем приглашение…
+            </div>
+          )}
+          {checked && (
+            <>
+              <p>
+                Вы будете управлять своей семьёй. У пригласившего нет доступа к вашим профилям, словам и
+                отчётам через приложение.
+              </p>
+              <div className="new-parent-key stack tight">
+                <b>Личный ключ родителя</b>
+                <code className="personal-key">{secret}</code>
+                <Copy value={secret} label="Скопировать ключ" />
+              </div>
+              <small>
+                Сохраните ключ в менеджере паролей. После активации он больше не показывается. Детям вы
+                дадите отдельные коды.
+              </small>
+              <label className="check">
+                <input type="checkbox" checked={saved} onChange={(e) => mark(e.target.checked)} />
+                Ключ сохранён
+              </label>
+              <button className="primary large" disabled={!saved || busy} onClick={claim}>
+                {busy ? <Spinner /> : 'Активировать семью'}
+              </button>
+            </>
+          )}
+          <Status text={error} />
+          <button type="button" className="subtle" onClick={back} disabled={busy}>
+            Войти с личным ключом
+          </button>
+        </div>
+      </section>
+    </main>
+  )
+}
+
+function SignIn({ onLogin, initialInvite }: { onLogin: (l: Login) => void; initialInvite: string }) {
+  const [invite, setInvite] = useState(initialInvite)
   const child = role === 'child'
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
@@ -191,6 +340,12 @@ function SignIn({ onLogin }: { onLogin: (l: Login) => void }) {
   async function submit(e: FormEvent) {
     e.preventDefault()
     if (busy) return
+    if (!child && /^FAM-/.test(code.trim())) {
+      setInvite(code.trim())
+      setCode('')
+      setError('')
+      return
+    }
     if (code.replace(/[\s-]/g, '').length !== (child ? 8 : 24)) {
       setError(child ? 'В коде должно быть 8 символов' : 'В ключе должно быть 24 символа')
       return
@@ -199,16 +354,14 @@ function SignIn({ onLogin }: { onLogin: (l: Login) => void }) {
     setBusy(true)
     try {
       const session = await post<Login>('login', { role, code, device: deviceLabel() })
-      await (await database).clear('state')
-      await put('login', session)
-      navigator.storage?.persist?.().catch(() => {})
-      onLogin(session)
+      await remember(session, onLogin)
     } catch (e) {
       setError(message(e))
     } finally {
       setBusy(false)
     }
   }
+  if (invite) return <JoinFamily invite={invite} onLogin={onLogin} back={() => setInvite('')} />
   return (
     <main className={'signin ' + role}>
       <section className="auth-panel">
@@ -224,7 +377,7 @@ function SignIn({ onLogin }: { onLogin: (l: Login) => void }) {
               <p>
                 {child
                   ? 'Введи код от родителя, чтобы открыть свой словарь.'
-                  : 'Введи родительский ключ, чтобы управлять профилями и смотреть прогресс.'}
+                  : 'Введите личный ключ или код приглашения для новой семьи.'}
               </p>
             </div>
             {child && onIOS && !standalone && (
@@ -236,7 +389,7 @@ function SignIn({ onLogin }: { onLogin: (l: Login) => void }) {
               </div>
             )}
             <label>
-              {child ? 'Код входа' : 'Родительский ключ'}
+              {child ? 'Код входа' : 'Родительский ключ или приглашение'}
               <span className="auth-field">
                 <KeyRound />
                 <input
@@ -289,7 +442,7 @@ function SignIn({ onLogin }: { onLogin: (l: Login) => void }) {
                 </>
               )}
             </button>
-            {child && <small className="center">Код действует 10 минут и нужен один раз</small>}
+            {child && <small className="center">Код без срока действия · Для одного входа</small>}
           </form>
           {!standalone && <InfoInstall />}
         </div>
@@ -299,17 +452,30 @@ function SignIn({ onLogin }: { onLogin: (l: Login) => void }) {
 }
 export function Gate({ children }: { children: (l: Login) => ReactNode }) {
   const [session, set] = useState<Login | null>()
+  const [invite, showInvite] = useState(invitationOnOpen)
   const [error, warn] = useState(false)
   useEffect(() => {
     initWorker()
+    invitationOnOpen = ''
+    const receiveInvite = () => {
+      const code = takeInvitation()
+      if (code) showInvite(code)
+    }
+    window.addEventListener('hashchange', receiveInvite)
     get<Login>('login')
-      .then((s) => set(s ?? null))
+      .then((s) => {
+        if (s) bindSession(s)
+        set(s ?? null)
+      })
       .catch(() => warn(true))
     const recheck = async (e: PageTransitionEvent) => {
       if (e.persisted) location.reload()
     }
     window.addEventListener('pageshow', recheck)
-    return () => window.removeEventListener('pageshow', recheck)
+    return () => {
+      window.removeEventListener('pageshow', recheck)
+      window.removeEventListener('hashchange', receiveInvite)
+    }
   }, [])
   if (error)
     return (
@@ -322,5 +488,32 @@ export function Gate({ children }: { children: (l: Login) => ReactNode }) {
         <Spinner />
       </div>
     )
-  return session ? children(session) : <SignIn onLogin={set} />
+  if (invite && session)
+    return (
+      <main className="signin parent">
+        <section className="panel stack join-warning">
+          <Brand />
+          <h2>На этом устройстве уже открыт другой вход</h2>
+          <p>
+            Приглашение не использовано. Новому родителю нужно открыть ссылку на своём устройстве или в
+            другом профиле браузера.
+          </p>
+          <button className="primary" onClick={() => showInvite('')}>
+            Вернуться к своей семье
+          </button>
+        </section>
+      </main>
+    )
+  return session ? (
+    children(session)
+  ) : (
+    <SignIn
+      key={invite || 'login'}
+      initialInvite={invite}
+      onLogin={(s) => {
+        showInvite('')
+        set(s)
+      }}
+    />
+  )
 }

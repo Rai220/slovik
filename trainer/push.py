@@ -77,6 +77,10 @@ def subscribe(device, data):
         raise HttpError(422, "Некорректные ключи подписки") from exc
     previous = Subscription.objects.filter(endpoint=data.endpoint).exclude(device=device).first()
     if previous:
+        if previous.device.family_id != device.family_id:
+            raise HttpError(
+                409, "Эта подписка уже используется. Создайте её заново на своём устройстве."
+            )
         activity.cancel_queue(Device.objects.filter(id=previous.device_id))
     Subscription.objects.filter(device=device).exclude(endpoint=data.endpoint).delete()
     Subscription.objects.update_or_create(
