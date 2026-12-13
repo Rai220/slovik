@@ -64,7 +64,7 @@ def test_socket_scope_and_forbidden_messages(family):
         {"path": "login"},
         {**read, "method": "POST"},
         frame(p, "login", body={}),
-        frame(p, "logout", body={}),
+        frame(p, "devices/1/revoke", body={}),
         frame(p, "children", body={}),
         frame(p, "../internal/tick"),
         frame(p, "parent/dashboard?view=x\n"),
@@ -114,3 +114,12 @@ def test_channel_goes_through_persistence_barrier(family):
 
     assert call(frame(child, "practice/pack", body={}), app=unavailable) == (503, {"detail": "retry"})
     assert calls == [("POST", "/api/v1/practice/pack", "http://127.0.0.1:5196")]
+
+
+def test_logout_retry_only_revokes_own_device(family):
+    _, _, _, child, other = family
+    request = frame(child, "logout", body={})
+    assert call(request)[0] == 200
+    assert call(request)[0] == 401
+    child.get("me", 401)
+    other.get("me")

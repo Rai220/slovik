@@ -52,9 +52,15 @@ for (const engine of [chromium, webkit]) {
           super(url, protocols)
         }
       }
+      window.httpLogin = 0
       window.httpPack = 0
       window.httpSync = 0
       window.fetch = async (input, init) => {
+        if (String(input).endsWith('/login') && ++window.httpLogin === 1) {
+          const accepted = await send(input, init)
+          if (!accepted.ok) return accepted
+          throw new TypeError('Lost login confirmation')
+        }
         if (String(input).endsWith('/practice/sync')) window.httpSync++
         if (String(input).endsWith('/practice/pack')) {
           ++window.httpPack
@@ -71,7 +77,12 @@ for (const engine of [chromium, webkit]) {
     await p.locator('.auth-field input').fill(code)
     await btn('Войти').click()
     await btn('Начать').click()
+    assert.equal(await p.evaluate(() => window.httpLogin), 2)
     assert.equal(await p.evaluate(() => window.httpPack), 1)
+    assert.equal(
+      (await call('devices', undefined, token)).devices.filter((d) => d.child_id === id).length,
+      1,
+    )
     assert.equal(await p.locator('.offline').count(), 0)
     await btn('Попробовать').click()
     await p.locator('.answer-box input').fill('day')
@@ -92,7 +103,7 @@ for (const engine of [chromium, webkit]) {
     console.log(
       'PASS',
       engine.name(),
-      'stalled HTTP, one-shot socket retry, one grade and immediate revocation',
+      'lost login receipt, stalled HTTP, reconnect, one grade and revocation',
     )
   } finally {
     await browser.close()

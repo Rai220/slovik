@@ -24,6 +24,8 @@ import {
   initWorker,
   message,
   post,
+  put,
+  uid,
   role,
   type Login,
 } from './api'
@@ -353,7 +355,15 @@ function SignIn({ onLogin, initialInvite }: { onLogin: (l: Login) => void; initi
     setError('')
     setBusy(true)
     try {
-      const session = await post<Login>('login', { role, code, device: deviceLabel() })
+      // Persist only the operation ID. A lost response must not burn a second
+      // code, even if the user closes the app and enters the same one again.
+      const previous = await get<{ key: string; at: number }>('login-attempt')
+      const attempt =
+        previous && Date.now() - previous.at < 3600000
+          ? previous
+          : { key: 'login-' + uid(), at: Date.now() }
+      await put('login-attempt', attempt)
+      const session = await post<Login>('login', { role, code, device: deviceLabel() }, attempt.key)
       await remember(session, onLogin)
     } catch (e) {
       setError(message(e))

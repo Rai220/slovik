@@ -17,7 +17,7 @@ from .transfer import ACCEPT
 
 CHANNEL = "/api/v1/channel"
 GET = {"parent/dashboard", "me", "attempts", "words", "catalogue", "starter", "stats", "push"}
-POST = {"practice/pack", "practice/sync", "parts"}
+POST = {"practice/pack", "practice/sync", "parts", "logout"}
 
 
 def decode(text, origin, host):

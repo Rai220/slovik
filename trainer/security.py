@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import hmac
 import json
@@ -130,9 +131,26 @@ def invalid(fp, message):
     return JsonResponse({"detail": message}, status=401)
 
 
-def start_device(family, child, label, fp):
+def session_info(device, token):
+    return {"token": token, "device_id": device.id, "role": device.role, "child_id": device.child_id}
+
+
+def login_token(request, role, raw):
+    # The device can retry only the exact interrupted login. The nonce never
+    # replaces the code, and neither plaintext code nor token is saved here.
+    nonce = request.headers.get("Idempotency-Key", "")
+    if not re.fullmatch(
+        r"login-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}", nonce
+    ):
+        return None
+    value = f"slovik.login.v1:{role}:{nonce}:{raw}".encode()
+    secret = hmac.digest(settings.SECRET_KEY.encode(), value, "sha384")[:36]
+    return "sd_" + base64.urlsafe_b64encode(secret).decode("ascii")
+
+
+def start_device(family, child, label, fp, token=None):
     FailedLogin.objects.filter(fingerprint=fp).delete()
-    token = "sd_" + secrets.token_urlsafe(36)
+    token = token or "sd_" + secrets.token_urlsafe(36)
     device = Device.objects.create(
         family=family,
         child=child,
@@ -140,7 +158,7 @@ def start_device(family, child, label, fp):
         label=label.strip() or "Устройство",
         expires=timezone.now() + policy.DEVICE_LIFETIME,
     )
-    return {"token": token, "device_id": device.id, "role": device.role, "child_id": device.child_id}
+    return session_info(device, token)
 
 
 def parent_by_key(raw):
@@ -197,6 +215,23 @@ def activate(request, data):
 def login(request, data):
     fp = throttle(request)
     raw = clean_code(data.code)
+    token = login_token(request, data.role, raw)
+    if token:
+        original = Device.objects.select_related("child").filter(digest=digest(token)).first()
+        if original:
+            now = timezone.now()
+            if (
+                not original.revoked
+                and original.role == data.role
+                and original.expires > now
+                and original.created > now - timedelta(hours=1)
+                and (
+                    not original.child
+                    or (original.child.active and original.child.family_id == original.family_id)
+                )
+            ):
+                return session_info(original, token)
+            return invalid(fp, "Этот вход уже закрыт. Начните заново.")
     if data.role == "child" and len(raw) == 8:
         ticket = (
             AccessCode.objects.select_related("child__family")
@@ -207,11 +242,11 @@ def login(request, data):
             child = ticket.child
             consumed = AccessCode.objects.filter(pk=ticket.pk, digest=ticket.digest).delete()[0]
             if consumed == 1:
-                return start_device(child.family, child, data.device, fp)
+                return start_device(child.family, child, data.device, fp, token)
     elif data.role == "parent":
         family = parent_by_key(raw)
         if family:
-            return start_device(family, None, data.device, fp)
+            return start_device(family, None, data.device, fp, token)
     return invalid(
         fp,
         "Код неверный, уже использован или заменён."

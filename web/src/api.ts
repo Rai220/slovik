@@ -107,7 +107,8 @@ async function assemble({ _parts: key, count, data }: Segments) {
 let reconnectUntil = 0
 
 export async function request<T>(path: string, body?: unknown, key?: string): Promise<T> {
-  const safe = body === undefined || path === 'practice/pack' || path === 'parts'
+  const retryLogin = path === 'login' && key?.startsWith('login-')
+  const safe = body === undefined || path === 'practice/pack' || path === 'parts' || retryLogin
   const alternate = !key && replayable(path, body)
   const preferSocket = alternate && !!retryURL && Date.now() < reconnectUntil
   // HTTPS can keep reusing an unresponsive connection. After a successful
@@ -155,7 +156,7 @@ async function send<T>(
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   if (key) headers['Idempotency-Key'] = key
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), path === 'login' ? 40000 : timeout)
+  const timer = setTimeout(() => controller.abort(), path === 'login' && !key ? 40000 : timeout)
   try {
     const url = await address(controller.signal)
     const r =

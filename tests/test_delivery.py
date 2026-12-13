@@ -119,3 +119,26 @@ def test_15_sqlite_restore(family, tmp_path):
     finally:
         restored.close()
         original.close()
+
+
+def test_lost_login_receipt_bound_to_attempt_and_code(family):
+    from uuid import uuid4
+
+    from trainer.models import Device
+
+    parent, a, b, _, _ = family
+    code = parent.post(f"children/{a}/code")["code"]
+    key = "login-" + str(uuid4())
+    body = {"role": "child", "code": code}
+    count = Device.objects.count()
+    first = API().post("login", body, key=key)
+    assert first == API().post("login", body, key=key)
+    assert Device.objects.count() == count + 1
+    API().post("login", body, 401, key="login-" + str(uuid4()))
+    API().post("login", {**body, "code": "00000000"}, 401, key=key)
+    other = parent.post(f"children/{b}/code")["code"]
+    second = API().post("login", {**body, "code": other}, key=key)
+    assert first["token"] != second["token"] and second["child_id"] == b
+    API(first["token"]).post("logout")
+    API().post("login", body, 401, key=key)
+    assert Device.objects.count() == count + 2
