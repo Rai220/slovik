@@ -63,7 +63,7 @@ def priority(c, at, last):
         c.assignment_id == last,
         c.last is None,
         round(retrievability, 4),
-        not c.assignment.required,
+        c.assignment.required,
         c.due,
     )
 
@@ -85,7 +85,7 @@ def advance(child, opened, now):
     practice.rng.shuffle(candidates)
     if candidates:
         card = min(candidates, key=lambda c: priority(c, now, last.assignment_id if last else None))
-    elif left and (a := new.select_related("entry").order_by("-required", "?").first()):
+    elif left and (a := new.select_related("entry").order_by("required", "?").first()):
         a.adult_started = now
         a.save(update_fields=["adult_started"])
         # Alternate the initial direction, then use only the separate due queues.

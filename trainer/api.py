@@ -410,7 +410,9 @@ def personal(request, payload: schemas.Personal):
     child = require(request, "child").child
 
     def add():
-        return catalogue.personal_batch(child, payload.items, principal(request))
+        return catalogue.personal_batch(
+            child, payload.items, principal(request), focus_day=payload.today
+        )
 
     result = once(request, add)
     if not result["errors"] and Question.objects.filter(child=child, status="open").exists():
@@ -754,6 +756,32 @@ def practice_pack(request, payload: schemas.PackOptions | None = None):
 
     child = require(request, "child").child
     plan = packets.build(child, more=bool(payload and payload.more))
+    return {**learner_state(child, with_activity=True), "pack": plan}
+
+
+@api.post("/practice/today", tags=["Занятия"])
+@transaction.atomic
+def today_selection(request, payload: schemas.TodaySelection):
+    """Поставить или снять отметку в собственном словаре и вернуть текущий подход."""
+    from . import packets, today
+
+    child = require(request, "child").child
+    today.toggle(child, payload)
+    plan = packets.build(child, more=True)
+    return {**learner_state(child, with_activity=True), "pack": plan}
+
+
+@api.post("/practice/today/start", tags=["Занятия"])
+@transaction.atomic
+def switch_to_today(request, payload: schemas.SwitchToToday):
+    """Закончить текущий подход по явному выбору ученика, не теряя принятых ответов."""
+    from . import packets, today
+
+    child = require(request, "child").child
+    today.switch(child, payload)
+    plan = packets.build(child, more=True)
+    if not plan or not plan.get("options", {}).get("today"):
+        raise HttpError(409, "Обнови словарь и проверь свой список на сегодня.")
     return {**learner_state(child, with_activity=True), "pack": plan}
 
 

@@ -9,7 +9,7 @@ from django.utils import timezone
 from ninja.errors import HttpError
 from pydantic import ValidationError
 
-from . import policy
+from . import policy, today
 from .models import Assignment, Card, Entry, Inbox, Lesson, Question, Revision
 from .schemas import Word
 
@@ -295,7 +295,7 @@ def batch(items, children, source, author, set_name="", dry_run=True):
     return summary
 
 
-def personal_batch(child, items, author, deferred=False):
+def personal_batch(child, items, author, deferred=False, focus_day=None):
     parsed = []
     errors = []
     hidden = Question.objects.filter(child=child, status="open").exists()
@@ -322,8 +322,23 @@ def personal_batch(child, items, author, deferred=False):
         return result
     if hidden:
         # A caller must not be able to probe membership through counts or search.
-        Inbox.objects.create(child=child, kind="waiting", data={"items": items, "author": author})
+        Inbox.objects.create(
+            child=child,
+            kind="waiting",
+            data={"items": items, "author": author, "focus_day": str(focus_day) if focus_day else None},
+        )
         return {"errors": [], "accepted": len(items)}
+
+    def mark(assignment):
+        if (
+            focus_day
+            and str(focus_day) == timezone.localdate().isoformat()
+            and assignment.active
+            and (child.daily or getattr(assignment, child.started_field))
+        ):
+            today.select(child, assignment)
+            result["marked"] = result.get("marked", 0) + 1
+
     for data, mode in parsed:
         if not data["ru"] or mode == "review":
             kind = "draft" if not data["ru"] else "review"
@@ -340,6 +355,7 @@ def personal_batch(child, items, author, deferred=False):
         )
         existing = Assignment.objects.filter(child=child, entry__fingerprint=key).first()
         if existing:
+            mark(existing)
             result["existing"] += 1
             continue
         if entry is None:
@@ -347,6 +363,7 @@ def personal_batch(child, items, author, deferred=False):
                 family_id=child.family_id, fingerprint=key, scope=child.id, data=data, author=author
             )
         assignment, _ = attach(child, entry, "child")
+        mark(assignment)
         Inbox.objects.create(child=child, kind="added", data=data, assignment=assignment)
         result["added"] += 1
     return result
@@ -356,7 +373,13 @@ def release_additions(child):
     if Question.objects.filter(child=child, status="open").exists():
         return
     for held in Inbox.objects.filter(child=child, kind="waiting", resolved=None).order_by("id"):
-        result = personal_batch(child, held.data["items"], held.data["author"], deferred=True)
+        result = personal_batch(
+            child,
+            held.data["items"],
+            held.data["author"],
+            deferred=True,
+            focus_day=held.data.get("focus_day"),
+        )
         if not result["errors"]:
             held.delete()
 

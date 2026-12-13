@@ -697,3 +697,127 @@ ins.letter {
     padding: 12px 8px;
   }
 }
+
+.library-entry + .library-entry {
+  border-top: 1px solid var(--line);
+}
+.library-entry {
+  padding: 4px 0 10px;
+}
+.library-entry .word-row {
+  padding-bottom: 6px;
+}
+.mark-today {
+  font-size: 14px;
+  padding: 8px 12px;
+  gap: 7px;
+  min-height: 42px;
+  color: var(--deep);
+  background: var(--tint);
+  border: 1px solid transparent;
+}
+.mark-today[aria-pressed='true'] {
+  color: #10654e;
+  background: #dcf7ee;
+  border-color: #97deca;
+}
+.mark-today svg,
+.goal-heading svg {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+}
+.library .pills button span {
+  font-size: 13px;
+  opacity: 0.78;
+}
+.vocabulary-links,
+.today-words {
+  padding: 15px 18px;
+}
+.goal-heading {
+  padding: 0;
+  min-height: 36px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--deep);
+  font-size: 17px;
+  text-align: left;
+}
+.goal-heading b {
+  flex: 1;
+  color: var(--ink);
+}
+.goal-heading span {
+  background: var(--tint);
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 850;
+  padding: 5px 9px;
+  white-space: nowrap;
+}
+.today-words p,
+.drill-hint {
+  font-size: 15px;
+}
+.today-words {
+  border-color: #a7c9ff;
+}
+.drill-hint {
+  text-align: center;
+  margin-bottom: 14px;
+  color: var(--deep);
+}
+.more-choice {
+  font-size: 16px;
+}
+@media (max-width: 370px) {
+  .vocabulary-links,
+  .today-words {
+    padding: 13px;
+  }
+  .mark-today {
+    font-size: 13px;
+    padding-inline: 8px;
+  }
+  .goal-heading {
+    font-size: 16px;
+    gap: 5px;
+  }
+  .more-choice {
+    font-size: 15px;
+    padding-inline: 8px;
+  }
+}
+
+.library .pills button {
+  min-height: 40px;
+  font-size: 14px;
+  padding: 8px 11px;
+  gap: 5px;
+}
+.library .today-words {
+  gap: 8px;
+  padding: 11px 14px 14px;
+}
+.library .today-words p {
+  font-size: 14px;
+}
+.library .today-words .primary {
+  min-height: 44px;
+}
+@media (max-width: 370px) {
+  .library .pills button {
+    font-size: 13px;
+    padding: 7px 9px;
+    gap: 4px;
+  }
+  .library .pills button span {
+    font-size: 12px;
+  }
+  .library .today-words p {
+    font-size: 13px;
+  }
+}

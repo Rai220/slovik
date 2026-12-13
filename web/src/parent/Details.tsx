@@ -222,7 +222,13 @@ export function WordModal({
             </div>
             {a.extra && (
               <small className="pill blue">
-                {a.extra === 'review' ? 'Свободное повторение' : 'Сверх плана'}
+                {a.extra === 'review'
+                  ? 'Свободное повторение'
+                  : a.extra === 'personal'
+                    ? 'Свои слова'
+                    : a.extra === 'today'
+                      ? 'Выучить сегодня'
+                      : 'Сверх плана'}
               </small>
             )}
             <p>

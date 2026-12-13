@@ -23,6 +23,8 @@ ROUTES = {
     for path in (
         "parent/dashboard",
         "practice/pack",
+        "practice/today",
+        "practice/today/start",
         "practice/sync",
         "words",
         "attempts",

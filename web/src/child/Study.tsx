@@ -13,8 +13,9 @@ import {
 } from 'lucide-react'
 import { dateTime, formNames, get, put, wordsText } from '../api'
 import { AudioButton, Bird, Dialog, Score, Spinner, Status } from '../shared'
-import type { AdultStep, Answer, Feedback, Prompt, Step, Word } from '../types'
-import { wordCount, type Packet } from './pack'
+import type { AdultStep, Answer, Feedback, GoalCounts, Prompt, Step, Word } from '../types'
+import { wordCount, goalProgress, type Packet } from './pack'
+import { NewChoices } from './TodayWords'
 
 export function WordView({ word }: { word: Word }) {
   const verb = word.type === 'irregular_verb'
@@ -288,6 +289,7 @@ export default function Study({
   plan,
   start,
   extra,
+  streaks,
   next,
   submit,
   busy,
@@ -299,19 +301,31 @@ export default function Study({
   plan?: Packet
   start: (plan?: Packet) => void
   extra?: Packet['extra']
+  streaks?: GoalCounts
   next: (intro?: number) => void
   submit: (p: Answer) => void
   busy: boolean
   back: () => void
 }) {
   const position = s && s.kind !== 'summary' ? s : null
+  const drilling = extra === 'today'
+  const progress = goalProgress(streaks)
+  const finished = progress.total > 0 && progress.total === progress.learned
+  const today = plan?.options?.today
   return (
     <section className="study">
       <div className="progress-head">
         <button className="icon" aria-label="К началу" onClick={back} disabled={busy}>
           <ChevronLeft />
         </button>
-        {position ? (
+        {drilling && position ? (
+          <>
+            <progress max={progress.target || 1} value={progress.correct} />
+            <b>
+              {progress.correct} / {progress.target}
+            </b>
+          </>
+        ) : position ? (
           <>
             <progress max={position.target} value={position.done} />
             <b>
@@ -320,10 +334,23 @@ export default function Study({
           </>
         ) : (
           <b>
-            {extra === 'review' ? 'Свободное повторение' : extra === 'new' ? 'Сверх плана' : 'Занятие'}
+            {drilling
+              ? 'Выучить сегодня'
+              : extra === 'personal'
+                ? 'Свои слова'
+                : extra === 'review'
+                  ? 'Свободное повторение'
+                  : extra === 'new'
+                    ? 'Сверх плана'
+                    : 'Занятие'}
           </b>
         )}
       </div>
+      {drilling && position && (
+        <p className="drill-hint">
+          На сегодня · Закреплено {progress.learned} из {progress.total}. Нужно два верных ответа подряд.
+        </p>
+      )}
       <div className="panel study-card">
         {s?.kind === 'adult' && <Adult step={s} choose={choose} busy={busy} />}
         {s?.kind === 'intro' && (
@@ -366,25 +393,50 @@ export default function Study({
           <div className="stack summary center">
             <div>
               <Bird />
-              <h1>Занятие завершено</h1>
-              <p>
-                {s.words.length
-                  ? (s.home.adult
-                      ? 'По самооценке получилось вспомнить '
-                      : 'Самостоятельно получилось вспомнить ') +
-                    s.recalled +
-                    ' из ' +
-                    s.words.length +
-                    '.'
-                  : 'Сейчас нет заданий.'}
-              </p>
+              <h1>
+                {drilling
+                  ? finished && !today
+                    ? 'Слова закреплены!'
+                    : 'Ещё немного практики'
+                  : 'Занятие завершено'}
+              </h1>
+              {drilling ? (
+                <p>
+                  Закреплено {progress.learned} из {progress.total} в этом подходе.{' '}
+                  {finished
+                    ? 'Все формы названы верно два раза подряд.'
+                    : 'Продолжим с тех слов, которые ещё нужно повторить.'}
+                </p>
+              ) : (
+                <p>
+                  {s.words.length
+                    ? (s.home.adult
+                        ? 'По самооценке получилось вспомнить '
+                        : 'Самостоятельно получилось вспомнить ') +
+                      s.recalled +
+                      ' из ' +
+                      s.words.length +
+                      '.'
+                    : 'Сейчас нет заданий.'}
+                </p>
+              )}
             </div>
             {extra === 'review' && (
               <small>Если вспомнить слово раньше срока, балл и дата повтора сохранятся.</small>
             )}
             {!s.pending && (plan || s.home.available > 0) && (
               <div className="stack tight more-actions">
-                <button className="primary large" onClick={() => start(plan)} disabled={busy}>
+                {today && (
+                  <button className="primary large" onClick={() => start(today)} disabled={busy}>
+                    Учить сегодня
+                  </button>
+                )}
+                <NewChoices plan={plan} start={start} busy={busy} />
+                <button
+                  className={today ? 'outline large' : 'primary large'}
+                  onClick={() => start(plan)}
+                  disabled={busy}
+                >
                   {plan?.extra === 'review' ? <RotateCw /> : <ArrowRight />}
                   {plan?.extra === 'review'
                     ? 'Повторить ещё'

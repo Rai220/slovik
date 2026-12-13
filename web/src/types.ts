@@ -8,7 +8,9 @@ export interface Profile {
   lesson_size: number
   reminder: string
 }
+export type GoalCounts = Record<string, Record<string, number>>
 export interface Home extends Profile {
+  today_goals?: GoalCounts
   due: number
   due_cards: number
   new: number
@@ -136,7 +138,7 @@ export interface Report {
   words: ReportWord[]
 }
 export interface Attempt {
-  extra?: 'new' | 'review'
+  extra?: 'new' | 'review' | 'personal' | 'today'
   direction: Direction
   action: string
   choice: string

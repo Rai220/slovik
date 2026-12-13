@@ -1,4 +1,15 @@
-import type { AdultStep, Answer, Feedback, Home, Intro, Position, Prompt, Step, Summary } from '../types'
+import type {
+  AdultStep,
+  Answer,
+  Feedback,
+  GoalCounts,
+  Home,
+  Intro,
+  Position,
+  Prompt,
+  Step,
+  Summary,
+} from '../types'
 import type { Choice } from './Study'
 
 type Written = Omit<Prompt, keyof Position> & {
@@ -14,6 +25,7 @@ type Flash = Omit<AdultStep, keyof Position> & {
   word: number
   meaning: string
   solution: string[]
+  english?: string[]
 }
 type Item = Written | Flash | Omit<Intro, keyof Position>
 type Decision = {
@@ -23,7 +35,10 @@ type Decision = {
 }
 
 export interface Packet {
-  extra?: 'new' | 'review'
+  extra?: 'new' | 'review' | 'personal' | 'today'
+  options?: { new?: Packet; personal?: Packet; today?: Packet }
+  streaks?: GoalCounts
+  spares?: string[]
   alternative?: Packet
   lesson_id: number
   packet: string
@@ -48,7 +63,7 @@ export interface Lesson extends Packet {
 }
 
 // The server prepares the next approach with the previous receipt. Only one
-// of the two optional packets may be started, even without a connection.
+// of the offered packets may be started, even without a connection.
 export function offered(lesson?: Lesson): Packet | undefined {
   if (lesson?.phase === 'ready') return lesson
   if (lesson?.phase === 'done' && !lesson.dirty) return lesson.receipt?.next ?? undefined
@@ -56,6 +71,21 @@ export function offered(lesson?: Lesson): Packet | undefined {
 
 export function wordCount(plan: Packet) {
   return new Set(plan.steps.flatMap((step) => (step.kind === 'intro' ? [] : [step.word]))).size
+}
+
+export function complete(counts?: Record<string, number>) {
+  return !!counts && Object.keys(counts).length > 0 && Object.values(counts).every((value) => value >= 2)
+}
+
+export function goalProgress(goals?: GoalCounts) {
+  const rows = Object.values(goals || {})
+  const counts = rows.flatMap((g) => Object.values(g))
+  return {
+    total: rows.length,
+    learned: rows.filter(complete).length,
+    correct: counts.reduce((a, b) => a + b, 0),
+    target: counts.length * 2,
+  }
 }
 
 function normal(s: string) {
@@ -124,7 +154,8 @@ function summary(p: Lesson, home: Home, pos: Position): Summary {
     const q = p.steps[i]
     if (q.kind === 'intro') return
     const entry = words.get(q.word) ?? { id: q.word, ru: q.meaning, ok: true }
-    entry.ok &&= q.kind === 'adult' ? e.action === 'know' : correct(q, e)
+    if (p.streaks) entry.ok = complete(p.streaks[q.word])
+    else entry.ok &&= q.kind === 'adult' ? e.action === 'know' : correct(q, e)
     words.set(q.word, entry)
   })
   const list = Array.from(words.values())
@@ -161,7 +192,30 @@ export function move(p: Lesson, action: Answer | Choice | 'start' | 'intro'): Le
   const next = { ...p, dirty: true }
   const step = p.steps[p.events.length]
   function append(decision: Omit<Decision, 'seconds'>) {
-    next.events = [...p.events, { ...decision, seconds }]
+    const last = { ...decision, seconds }
+    next.events = [...p.events, last]
+    if (!p.streaks || step.kind === 'intro') return
+    const counts = p.streaks[step.word]
+    const ok = step.kind === 'question' ? correct(step, last) : decision.action === 'know'
+    const score = ok ? counts[step.form] + 1 : 0
+    next.streaks = { ...p.streaks, [step.word]: { ...counts, [step.form]: score } }
+    if (score >= 2 || !p.spares?.length) return
+    // Server and device consume the same spare IDs in order. Insert repeats
+    // at the back so other words intervene between successive attempts.
+    next.spares = p.spares.slice(0, -1)
+    const question_id = p.spares.at(-1)!
+    let again: Written | Flash = { ...step, question_id }
+    if (step.kind === 'adult' && step.english) {
+      again = {
+        ...step,
+        question_id,
+        direction: score ? 'ru_en' : 'en_ru',
+        front: score ? step.meaning : step.english[0],
+        solution: score ? step.english : [step.meaning],
+      }
+    }
+    next.steps = [...p.steps, again]
+    next.target = p.target + 1
   }
   if (action === 'start' && p.phase === 'ready') {
     next.phase = 'front'
@@ -185,7 +239,7 @@ export function move(p: Lesson, action: Answer | Choice | 'start' | 'intro'): Le
     ((p.phase === 'unknown' || p.phase === 'feedback') && action === 'next')
   ) {
     if (p.phase === 'know') append({ action: action === 'mistake' ? 'mistake' : 'know' })
-    next.phase = next.events.length === p.steps.length ? 'done' : 'front'
+    next.phase = next.events.length === next.steps.length ? 'done' : 'front'
   } else return p
   if (next.phase === 'front') next.since = now
   return next

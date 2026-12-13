@@ -10,7 +10,14 @@ const reads = new Set([
   'stats',
   'push',
 ])
-const posts = new Set(['practice/pack', 'practice/sync', 'parts', 'logout'])
+const posts = new Set([
+  'practice/today',
+  'practice/today/start',
+  'practice/pack',
+  'practice/sync',
+  'parts',
+  'logout',
+])
 
 export function replayable(path: string, body?: unknown) {
   return (

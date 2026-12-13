@@ -93,7 +93,24 @@ class Assign(Group):
     entry_ids: list[int] = Field(min_length=1, max_length=policy.MAX_BATCH)
 
 
+class TodaySelection(Body):
+    packet: str | None = Field(default=None, max_length=64)
+    assignment_id: int = Field(gt=0)
+    enabled: bool
+    day: date
+    adult: bool
+
+
+class SwitchToToday(Body):
+    packet: str = Field(min_length=1, max_length=64)
+    count: int = Field(ge=0, le=policy.MAX_LESSON * 2)
+    phase: Literal["front", "feedback", "know", "unknown"]
+    day: date
+    adult: bool
+
+
 class Personal(Body):
+    today: date | None = None
     items: list[dict] = Field(min_length=1, max_length=policy.MAX_PERSONAL)
 
 

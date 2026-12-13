@@ -12,6 +12,7 @@ from django.utils import timezone
 from ninja.errors import HttpError
 
 from . import policy
+from . import today as daygoals
 from .activity import record_first
 from .catalogue import base, normal, release_additions, word_label
 from .models import Attempt, Card, Inbox, Lesson, Question
@@ -107,6 +108,7 @@ def home(child):
         "ongoing": bool(lesson and (lesson.preview_id or lesson.questions.exists())),
         "locked": Question.objects.filter(child=child, status="open").exists(),
         "server_time": now,
+        "today_goals": daygoals.status(child),
     }
 
 
@@ -218,7 +220,7 @@ def order_cards(cards, last_assignment=None):
         key=lambda c: (
             c.last is None,
             c.assignment_id == last_assignment,
-            not c.assignment.required,
+            c.assignment.required,
             c.assignment.introduced if c.last is None else 0,
         )
     )
@@ -272,7 +274,7 @@ def advance(child, ack=None):
             )
         )
     ):
-        candidate = new.select_related("entry").order_by("-required", "?").first()
+        candidate = new.select_related("entry").order_by("required", "?").first()
         if candidate:
             return show_intro(lesson, candidate, now)
     if not cards:
@@ -450,7 +452,7 @@ def review(q, child, correct, now):
     elapsed = (
         0 if q.offline else max(0, min(policy.MAX_ACTIVE_SECONDS, int((now - q.issued).total_seconds())))
     )
-    if q.snapshot.get("extra") == "review" and correct and card.due and card.due > now:
+    if q.snapshot.get("extra") in {"review", "today"} and correct and card.due and card.due > now:
         # The attempt counts for activity and reports. Its answer was shown, so
         # the minimum gap for the next mastery step starts here.
         card.exposure = now

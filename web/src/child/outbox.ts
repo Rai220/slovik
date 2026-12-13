@@ -10,7 +10,7 @@ export interface OfflineState {
 }
 type Operation =
   | { key: string; path: 'practice/answer'; body: Answer; label: string }
-  | { key: string; path: 'personal'; body: { items: Word[] }; label: string }
+  | { key: string; path: 'personal'; body: { items: Word[]; today?: string }; label: string }
 export type Result = {
   op: Operation
   feedback?: Feedback
@@ -20,6 +20,7 @@ export type Result = {
     existing: number
     review: number
     accepted?: number
+    marked?: number
   }
   error?: string
 }

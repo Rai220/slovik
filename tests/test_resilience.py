@@ -73,12 +73,12 @@ def test_multiple_senses_conflicts_and_private_entries(family):
 def test_limits_continuation_and_archives(family):
     p, a, b, x, y = family
     p.post(f"children/{a}/settings", {"name": "Аня", "daily": 1, "lesson_size": 1, "reminder": ""})
-    x.post("personal", {"items": [{"en": "river", "ru": "река"}]})
     p.add([a], [WHEEL], set_name="A")
     q = x.question()
     assert q["prompt"] == "колесо"
     assert x.answer(q, "wheel")["remaining_in_session"] == 0
     assert x.next()["kind"] == "summary"
+    x.post("personal", {"items": [{"en": "river", "ru": "река"}]})
     home = x.get("me")["home"]
     assert home["later"] == 1 and home["new"] == 0
     c = Card.objects.get(assignment__required=True)

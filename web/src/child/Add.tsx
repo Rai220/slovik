@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Check, List, Plus } from 'lucide-react'
+import { Check, List, Plus, Target } from 'lucide-react'
 import { blank, convert, EditList, Paste, WordFields } from '../word'
 import { Dialog, Spinner, Status } from '../shared'
 import { message } from '../api'
@@ -8,12 +8,15 @@ import type { Result } from './outbox'
 export default function Add({
   close,
   save,
+  day,
   initial,
 }: {
   close: () => void
-  save: (items: Word[]) => Promise<Result | undefined>
+  day?: string
+  save: (items: Word[], today?: string) => Promise<Result | undefined>
   initial?: Word[]
 }) {
+  const [today, focus] = useState(false)
   const [items, set] = useState<Word[]>(initial ?? [blank()])
   const [mode, change] = useState<'single' | 'list' | 'edit'>(initial ? 'edit' : 'single')
   const [busy, wait] = useState(false)
@@ -46,7 +49,7 @@ export default function Add({
     if (!items.length) return
     wait(true)
     try {
-      const result = await save(ready)
+      const result = await save(ready, today ? day : undefined)
       const r = result?.personal
       if (result?.error) {
         setError(result.error)
@@ -70,6 +73,7 @@ export default function Add({
       finish(
         [
           r.added ? 'В словаре теперь на ' + r.added + ' больше.' : '',
+          r.marked ? 'Отмечено на сегодня. Нажми «Учить сегодня» на главной.' : '',
           r.drafts ? 'Нужен перевод для ' + r.drafts + '. Родитель увидит запрос.' : '',
           r.review ? 'Родитель проверит перевод.' : '',
           r.existing ? 'Уже в словаре — ' + r.existing + '.' : '',
@@ -114,6 +118,17 @@ export default function Add({
             />
           )}
           {mode === 'edit' && <EditList personal items={items} update={update} />}
+          {day && mode !== 'list' && (
+            <button
+              type="button"
+              className="mark-today"
+              disabled={busy}
+              aria-pressed={today}
+              onClick={() => focus(!today)}
+            >
+              {today ? <Check /> : <Target />} Мне надо сегодня это выучить
+            </button>
+          )}
           <Status text={error} />
           {issue ? (
             <>

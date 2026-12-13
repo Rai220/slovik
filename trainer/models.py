@@ -160,6 +160,21 @@ class Assignment(models.Model):
         indexes = [models.Index(fields=["child", "active", "introduced"])]
 
 
+class TodayGoal(models.Model):
+    """At most one current selection per assignment and learning mode."""
+
+    assignment = models.ForeignKey(Assignment, on_delete=models.CASCADE)
+    adult = models.BooleanField()
+    day = models.DateField()
+    version = models.PositiveIntegerField()
+    streaks = models.JSONField(default=dict)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["assignment", "adult"], name="one_daily_word_goal")
+        ]
+
+
 class Inbox(models.Model):
     child = models.ForeignKey(Child, on_delete=models.PROTECT, related_name="inbox")
     kind = models.CharField(max_length=16)

@@ -11,7 +11,7 @@ from django.db.models import Max
 from django.utils import timezone
 from ninja.errors import HttpError
 
-from . import adult, practice, schemas
+from . import adult, policy, practice, schemas, today
 from .catalogue import release_additions
 from .models import Attempt, Card, Lesson, Question
 
@@ -61,7 +61,16 @@ def plan(child, lesson, now, due, new, left, opened, base, *, extra=None):
             due.select_related("assignment__entry").annotate(tried=Max("question__attempt__at"))
         )
         practice.rng.shuffle(cards)
-        cards.sort(key=lambda c: (c.tried is not None, c.tried, not c.failed, c.score, c.due))
+        cards.sort(
+            key=lambda c: (
+                c.tried is not None,
+                c.tried,
+                not c.failed,
+                c.score,
+                c.assignment.required,
+                c.due,
+            )
+        )
     elif child.adult:
         cards = list(due.select_related("assignment__entry"))
         practice.rng.shuffle(cards)
@@ -71,7 +80,12 @@ def plan(child, lesson, now, due, new, left, opened, base, *, extra=None):
     cards = [c for c in cards if (c.assignment_id, c.form) not in chosen]
     # Do not ask for both directions of an adult word/form immediately.
     included = set()
-    while room > (1 if lesson.preview_id else 0) and cards:
+    reserved = 1 if lesson.preview_id else 0
+    if not extra and left and room > reserved:
+        # Leave room for newly submitted personal words even on a busy review day.
+        personal = new.filter(required=False).count()
+        reserved = max(reserved, min(left, personal, room if not cards else max(1, room - 1)))
+    while room > reserved and cards:
         idx = next((i for i, c in enumerate(cards) if c.assignment_id != last), 0)
         if extra == "review":
             idx = next(
@@ -106,7 +120,7 @@ def plan(child, lesson, now, due, new, left, opened, base, *, extra=None):
         fresh.extend(
             new.select_related("entry")
             .prefetch_related("cards")
-            .order_by("-required", "?")[: max(0, min(left, room) - len(fresh))]
+            .order_by("required", "?")[: max(0, min(left, room) - len(fresh))]
         )
         groups = []
         for a in fresh:
@@ -213,8 +227,10 @@ def still_current(child, lesson, packet, opened, left):
         for s in pending
         if not getattr(assignments[s["assignment"]], child.started_field)
     }
-    if packet.get("extra") == "new":
+    if packet.get("extra") in {"new", "personal", "today"}:
         if needed and not child.daily:
+            return False
+        if packet.get("extra") == "personal" and any(assignments[i].required for i in needed):
             return False
     elif len(needed) > left or (needed and packet.get("extra") == "review"):
         return False
@@ -242,11 +258,51 @@ def bonus_plans(child, lesson, now, upcoming, new):
     return choices[0] if choices else {}
 
 
+def fresh_choices(child, lesson, now, new, left):
+    """Supplement an unstarted approach. The planned reviews keep their place."""
+    packet = lesson.packet
+    if packet["phase"] != "ready" or packet["base"]:
+        return
+    # An older app may already have cached the main packet. Extending that
+    # offer must not invalidate the ID it will submit after coming online.
+    previous = packet.get("options", {})
+    choices = {}
+    urgent = today.build(child, now, previous.get("today"))
+    if urgent:
+        choices["today"] = urgent
+    sources = {"personal": new.filter(required=False)} if child.daily else {}
+    if child.daily and not left and not packet.get("extra") and new.filter(required=True).exists():
+        sources["new"] = new
+    for kind, source in sources.items():
+        if not source.exists():
+            continue
+        cached = previous.get(kind)
+        if cached and still_current(child, lesson, cached, None, left):
+            choices[kind] = cached
+        else:
+            choice = plan(
+                child, lesson, now, Card.objects.none(), source, child.lesson_size, None, 0, extra=kind
+            )
+            if choice:
+                choices[kind] = choice
+    if choices != previous:
+        packet["options"] = choices
+        lesson.save(update_fields=["packet"])
+
+
 def build(child, *, more=False):
     """Called atomically. Repeat requests reuse a plan until the queue changes."""
     now = timezone.now()
     release_additions(child)
     lesson = Lesson.objects.filter(child=child, finished=None).select_related("preview").first()
+    if (
+        lesson
+        and lesson.packet.get("extra") == "today"
+        and lesson.packet["date"] != timezone.localdate(now).isoformat()
+    ):
+        today.close_practice(lesson, now)
+        release_additions(child)
+        lesson = None
     opened = (
         Question.objects.select_related("card__assignment__entry")
         .filter(child=child, status="open")
@@ -286,6 +342,9 @@ def build(child, *, more=False):
         key = [child.daily, child.lesson_size, left, new.count(), due.count()]
         if optional:
             key.append(upcoming.count())
+        personal_count = new.filter(required=False).count()
+        if personal_count:
+            key.append({"personal": personal_count})
         return key
 
     ready = not packet or packet["phase"] == "ready"
@@ -320,10 +379,12 @@ def build(child, *, more=False):
             packet["basis"] = key if key is not None else basis()
         lesson.packet = packet
         lesson.save(update_fields=["packet", "target"])
-    return present(child, lesson, lesson.packet)
+    if more and not opened and not lesson.preview_id:
+        fresh_choices(child, lesson, now, new, left)
+    return present(child, lesson, lesson.packet, more=more)
 
 
-def present(child, lesson, p):
+def present(child, lesson, p, *, more=False):
     assignments, cards = relevant(child, p["slots"])
     items = []
     for slot in p["slots"]:
@@ -358,6 +419,7 @@ def present(child, lesson, p):
                     "direction": card.direction,
                     "front": snapshot["answers"][0] if reverse else snapshot["ru"],
                     "solution": [snapshot["ru"]] if reverse else snapshot["answers"],
+                    **({"english": snapshot["answers"]} if p.get("extra") == "today" else {}),
                 }
             )
         else:
@@ -374,6 +436,12 @@ def present(child, lesson, p):
     return {
         "lesson_id": lesson.id,
         "packet": p["id"],
+        **({"streaks": p["streaks"], "spares": p["spares"]} if p.get("extra") == "today" else {}),
+        **(
+            {"options": {kind: present(child, lesson, option) for kind, option in p["options"].items()}}
+            if more and p.get("options")
+            else {}
+        ),
         **({"extra": p["extra"]} if p.get("extra") else {}),
         **({"alternative": present(child, lesson, p["alternative"])} if p.get("alternative") else {}),
         "base": p["base"],
@@ -387,7 +455,7 @@ def present(child, lesson, p):
 
 def may_introduce(lesson, child, now):
     return bool(child.daily) and (
-        lesson.packet.get("extra") == "new" or practice.queue(child, now)[2] > 0
+        lesson.packet.get("extra") in {"new", "personal", "today"} or practice.queue(child, now)[2] > 0
     )
 
 
@@ -440,7 +508,7 @@ def ensure_question(child, lesson, slot, now, seconds=0):
     if (
         not getattr(a, child.started_field)
         or not card.due
-        or (card.due > now and lesson.packet.get("extra") != "review")
+        or (card.due > now and lesson.packet.get("extra") not in {"review", "today"})
         or card.generation != slot["generation"]
     ):
         conflict()
@@ -486,10 +554,13 @@ def apply_event(child, lesson, slot, event, now):
         adult.reveal(child, schemas.RevealChoice(question_id=qid, choice=choice))
         if action != "dont_know":
             adult.finalize(adult.fetch(child, qid), child, action == "mistake")
-    else:
-        if action not in ("answer", "dont_know", "hint"):
-            raise HttpError(422, "Нужен письменный ответ")
-        practice.answer(child, schemas.Answer(question_id=qid, action=action, answer=event.answer))
+        return action == "know"
+    if action not in ("answer", "dont_know", "hint"):
+        raise HttpError(422, "Нужен письменный ответ")
+    feedback = practice.answer(
+        child, schemas.Answer(question_id=qid, action=action, answer=event.answer)
+    )
+    return feedback["correct"]
 
 
 def check_phase(child, slots, n, phase):
@@ -515,15 +586,18 @@ def sync(child, data):
     if not lesson:
         raise HttpError(404, "Занятие недоступно")
     p = lesson.packet
-    if p.get("alternative") and p["phase"] == "ready" and p["alternative"]["id"] == data.packet:
-        p = p["alternative"]
+    if p and p["phase"] == "ready" and p["id"] != data.packet:
+        options = [p.get("alternative"), *p.get("options", {}).values()]
+        p = next((o for o in options if o and o["id"] == data.packet), {})
     if not p or p["id"] != data.packet or p["mode"] != child.adult:
         conflict()
     slots = p["slots"]
     events = [e.model_dump() for e in data.events]
     n = len(events)
     before = len(p["events"])
-    check_phase(child, slots, n, data.phase)
+    drill = p.get("extra") == "today"
+    if not drill or n == before:
+        check_phase(child, slots, n, data.phase)
     if n < before or any(
         (a["action"], a["answer"]) != (b["action"], b["answer"])
         for a, b in zip(p["events"], events, strict=False)
@@ -543,12 +617,21 @@ def sync(child, data):
             p["phase"] == "know" or (p["phase"] == "front" and data.phase in ("feedback", "unknown"))
         ):
             conflict()
-        # The first acknowledged action commits one option. The other packet
-        # cannot be replayed against this lesson from another device.
+        # Freeze the selected option even when another device has a cached copy.
         p.pop("alternative", None)
+        p.pop("options", None)
         lesson.packet = p
-        for slot, event in zip(slots[before:n], data.events[before:n], strict=True):
-            apply_event(child, lesson, slot, event, now)
+        if drill:
+            lesson.target = policy.MAX_LESSON
+        for index in range(before, n):
+            if index >= len(slots):
+                raise HttpError(422, "Вопросы закончились")
+            slot = slots[index]
+            correct = apply_event(child, lesson, slot, data.events[index], now)
+            if drill and slot["kind"] != "intro":
+                today.record(child, p, slot, correct)
+        if drill:
+            check_phase(child, slots, n, data.phase)
         if data.phase in ("front", "know"):
             slot = slots[n]
             if slot["kind"] == "intro":
@@ -560,7 +643,7 @@ def sync(child, data):
         p["phase"] = data.phase
         p["events"] = events
         lesson.packet = p
-        lesson.save(update_fields=["packet"])
+        lesson.save(update_fields=["packet", "target"])
     replies = {
         str(a.question_id): a.feedback
         for a in Attempt.objects.filter(child=child, question__lesson=lesson)
@@ -568,6 +651,10 @@ def sync(child, data):
     response = {"packet": p["id"], "accepted": n, "phase": p["phase"], "feedback": replies}
     if data.phase == "done":
         summary = practice.summary(lesson)
+        if drill:
+            for word in summary["words"]:
+                word["ok"] = today.finished(p["streaks"][str(word["id"])])
+            summary["recalled"] = sum(word["ok"] for word in summary["words"])
         response["summary"] = {**summary, "target": summary["done"], "remaining_in_session": 0}
         if data.more or summary["home"]["available"] or summary["home"]["ongoing"]:
             response["next"] = build(child, more=data.more)

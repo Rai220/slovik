@@ -4,10 +4,20 @@ import { dateTime, directionText, formNames, message, post, request } from '../a
 import { Dialog, Empty, Score, Spinner, Status } from '../shared'
 import type { Assignment, Dictionary } from '../types'
 import { WordView } from './Study'
+import { MarkToday, NewChoices, TodayWords } from './TodayWords'
+import type { Packet } from './pack'
 import type { OfflineState } from './outbox'
 
 export default function Library({
   state,
+  plan,
+  start,
+  marking,
+  setGoal,
+  filter,
+  choose,
+  resumeToday,
+  switchToGoals,
   add,
   locked,
   offline,
@@ -15,14 +25,22 @@ export default function Library({
   hint,
 }: {
   state: OfflineState
+  plan?: Packet
+  start: (plan?: Packet) => void
+  filter: string
+  choose: (f: string) => void
+  resumeToday: boolean
+  switchToGoals: () => Promise<void>
+  marking?: number
+  setGoal: (id: number, enabled: boolean) => Promise<void>
   add: () => void
   locked: boolean
   offline: boolean
   resume: () => void
   hint: () => void
 }) {
+  const [expanded, toggleFilters] = useState(false)
   const [query, setQuery] = useState('')
-  const [filter, choose] = useState('Все')
   const [detail, show] = useState<Assignment>()
   const [loading, wait] = useState<number>()
   const [error, warn] = useState('')
@@ -71,15 +89,42 @@ export default function Library({
       warn(message(e))
     }
   }
+  const goals = home.today_goals || {}
+  const personal = words.filter((w) => !w.required).length
+  const counts: Record<string, number> = {
+    Все: words.length,
+    Новые: words.filter((w) => !w.introduced).length,
+    'Добавлены мной': personal,
+    Задано: words.length - personal,
+    'На сегодня': Object.keys(goals).length,
+  }
+  const term = (s: string) => s.toLocaleLowerCase().replaceAll('ё', 'е').trim()
+  function button(w: Assignment) {
+    const streak = goals[w.id]
+    return (
+      <MarkToday
+        streak={streak}
+        loading={marking === w.id}
+        disabled={offline || !!marking || (home.limit === 0 && !w.introduced && !streak)}
+        change={() => {
+          warn('')
+          void setGoal(w.id, !streak).catch((e) => warn(message(e)))
+        }}
+      />
+    )
+  }
   const items = words.filter(
     (w) =>
-      w.ru.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()) &&
+      term(w.ru).includes(term(query)) &&
       (filter === 'Все' ||
         (filter === 'Учу' && w.score < 3 && w.introduced) ||
         (filter === 'Выучено' && w.score >= 3) ||
         (filter === 'Пора повторить' && w.cards.some((c) => c.ready)) ||
         (filter === 'Трудные' && w.cards.some((c) => c.failed)) ||
-        (filter === 'Мои' && !w.required)),
+        (filter === 'Новые' && !w.introduced) ||
+        (filter === 'На сегодня' && !!goals[w.id]) ||
+        (filter === 'Задано' && w.required) ||
+        (filter === 'Добавлены мной' && !w.required)),
   )
   return (
     <div className="stack library">
@@ -90,6 +135,15 @@ export default function Library({
           Добавить слово
         </button>
       </header>
+      <TodayWords
+        goals={goals}
+        start={start}
+        plan={plan}
+        busy={!!marking}
+        active={home.ongoing}
+        resume={resumeToday}
+        switchToGoals={switchToGoals}
+      />
       {locked ? (
         <section className="panel stack tight">
           <div className="row">
@@ -114,8 +168,8 @@ export default function Library({
         </section>
       ) : (
         <small>
-          Открой слово, чтобы увидеть ответ. С этого момента перерыв до следующей проверки памяти
-          начнётся заново.
+          Отметь слова для тренировки. Нажатие на само слово откроет перевод и начнёт отсчёт перерыва
+          заново.
         </small>
       )}
       {home.drafts > 0 && (
@@ -140,27 +194,64 @@ export default function Library({
             />
           </label>
           <div className="pills">
-            {['Все', 'Учу', 'Выучено', 'Пора повторить', 'Трудные', 'Мои'].map((f) => (
+            {[
+              'Все',
+              'Новые',
+              'На сегодня',
+              'Добавлены мной',
+              'Задано',
+              ...(expanded ? ['Учу', 'Выучено', 'Пора повторить', 'Трудные'] : []),
+            ].map((f) => (
               <button key={f} aria-pressed={filter === f} onClick={() => choose(f)}>
                 {f}
+                {f in counts && <span>{counts[f]}</span>}
               </button>
             ))}
+            <button
+              aria-expanded={expanded}
+              onClick={() => {
+                if (expanded && !(filter in counts)) choose('Все')
+                toggleFilters(!expanded)
+              }}
+            >
+              {expanded ? 'Скрыть' : 'Ещё'}
+            </button>
           </div>
+          {(filter === 'Добавлены мной' || filter === 'Новые') && (
+            <NewChoices
+              start={start}
+              plan={plan}
+              busy={!!marking}
+              personalOnly={filter === 'Добавлены мной'}
+            />
+          )}
+          {offline && (
+            <small>
+              Для изменения списка на сегодня нужно подключение. Загруженный подход доступен без сети.
+            </small>
+          )}
           <Status text={error} />
           <div className="panel word-list">
             {items.map((w) => (
-              <button key={w.id} className="word-row" disabled={!!loading} onClick={() => open(w.id)}>
-                <div className="grow">
-                  <strong>{w.ru}</strong>
-                  <small>
-                    {!w.required ? 'Добавил сам' : 'Задано'}
-                    {w.type === 'irregular_verb' ? ' · Глагол' : ''}
-                    {w.cards.some((f) => f.ready) ? ' · Пора повторить' : ''}
-                  </small>
-                </div>
-                <Score value={w.score} label={w.label} />
-                {loading === w.id ? <Spinner /> : locked ? <LockKeyhole /> : <ChevronRight />}
-              </button>
+              <div key={w.id} className="library-entry">
+                <button
+                  className="word-row"
+                  disabled={!!loading || !!marking}
+                  onClick={() => open(w.id)}
+                >
+                  <div className="grow">
+                    <strong>{w.ru}</strong>
+                    <small>
+                      {!w.required ? 'Добавлено мной' : 'Задано'}
+                      {w.type === 'irregular_verb' ? ' · Глагол' : ''}
+                      {w.cards.some((f) => f.ready) ? ' · Пора повторить' : ''}
+                    </small>
+                  </div>
+                  <Score value={w.score} label={w.label} />
+                  {loading === w.id ? <Spinner /> : locked ? <LockKeyhole /> : <ChevronRight />}
+                </button>
+                {button(w)}
+              </div>
             ))}
             {!items.length && <p className="center">Подходящих слов пока нет</p>}
           </div>
@@ -196,6 +287,7 @@ export default function Library({
         <Dialog title="Карточка слова" close={() => show(undefined)}>
           <div className="stack">
             <WordView word={detail} />
+            {button(detail)}
             {detail.cards.map((c) => (
               <div className="spread wrap" key={c.form + c.direction}>
                 <div>
