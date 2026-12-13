@@ -1,0 +1,8 @@
+[
+  {"type":"word","en":"wheel","ru":"колесо","example":"The front wheel is broken."},
+  {
+    "type":"irregular_verb","en":"go","ru":"идти, ехать",
+    "forms":{"v1":["go"],"v2":["went"],"v3":["gone"]},
+    "prompts":{"v2":"Yesterday I ___ to school.","v3":"She has already ___ home."}
+  }
+]

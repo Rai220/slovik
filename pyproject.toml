@@ -1,0 +1,26 @@
+[project]
+name = "eng-trainer"
+version = "1.0.0"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+  "Django>=5.2,<5.3",
+  "django-ninja>=1.4,<2",
+  "fsrs>=6,<7",
+  "pywebpush>=2.0,<3",
+  "gunicorn>=23,<26",
+  "cryptography>=45",
+  "python-dotenv>=1.1",
+]
+[dependency-groups]
+deploy = [
+    "modal>=1.2,<2",
+]
+dev = ["pytest>=8", "pytest-django", "pytest-cov", "ruff", "time-machine", "httpx"]
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "trainer.settings"
+testpaths = ["tests"]
+[tool.ruff]
+line-length = 105
+extend-exclude = ["trainer/migrations"]
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B", "UP"]

@@ -1,0 +1,58 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Словик · Стенд</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#262947;font:16px -apple-system,system-ui,sans-serif;background:#ecf0fc}main{max-width:1190px;margin:auto;padding:20px}
+h1{margin:0 0 6px;font-size:26px}p{margin:0 0 16px;color:#495271}header{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+button,select,a{font:600 15px system-ui;color:#293369;border:1px solid #d6dff7;border-radius:13px;background:#fff;padding:11px 15px;cursor:pointer;min-height:44px}
+button:first-of-type{background:#3953da;color:white}button:disabled{opacity:.5;cursor:auto}
+#state{font-size:14px;color:#107555;font-weight:700;margin-block:12px}
+.frames{display:grid;grid-template-columns:minmax(415px,1fr) 390px;gap:16px}
+iframe{display:block;border:0;background:white;border-radius:20px;width:100%;height:clamp(670px,78vh,930px);box-shadow:0 3px 10px #4351a319}
+h2{font-size:16px;margin:8px}a{display:inline-block;text-decoration:none;margin-block:12px}small{font-size:13px;font-weight:500}
+@media(max-width:900px){.frames{grid-template-columns:1fr}.frames section{min-width:0}}
+</style></head><body><main>
+<h1>Словик · Режим отладки</h1>
+<p>Учебная семья на этом компьютере. Данные не отправляются в Modal.</p>
+<header><select aria-label="Учебный профиль" id="kids"></select><button data-action="connect">Войти в примеры</button><button id="network" data-action="stop">Отключить сервер</button><button data-action="day">+1 день</button><button data-action="week">+7 дней</button><button data-action="month">+30 дней</button></header>
+<div id="state" role="status">Проверяем состояние…</div>
+<div class="frames">
+<section><h2>Родитель</h2><iframe title="Родитель" id="parent" src="./slovik/parent/"></iframe>
+<a target="_blank" href="./slovik/parent/">Открыть отдельно ↗</a></section>
+<section><h2>Ребёнок <small>· для смены профиля сначала выйдите</small></h2><iframe title="Ребёнок" id="child" src="./slovik/child/"></iframe>
+<a target="_blank" href="./slovik/child/">Открыть отдельно ↗</a></section></div>
+<p>Нажмите «Войти в примеры». Начните тренировку и отключите сервер после появления поля ответа. Запишите ответ и включите сервер. Кнопки со временем меняют часы только на тестовом сервере.</p>
+</main><script>
+const el=id=>document.getElementById(id)
+function fill(id,value){
+ const page=el(id).contentWindow
+ const field=page.document.querySelector('.auth-field input')
+ if(!field||!value)return false
+ Object.getOwnPropertyDescriptor(page.HTMLInputElement.prototype,'value').set.call(field,value)
+ field.dispatchEvent(new page.Event('input',{bubbles:true}))
+ page.document.querySelector('form').requestSubmit()
+ return true
+}
+async function act(op){
+ document.querySelectorAll('button').forEach(b=>b.disabled=true)
+ const child_id=Number(el('kids').value)
+ try{
+  const r=await fetch('/control',{method:'POST',headers:{'Content-Type':'application/json','X-Demo-Action':'1'},body:JSON.stringify({op,child_id})})
+  if(!r.ok)throw Error()
+  const data=await r.json()
+  if(data.kids){
+    el('kids').replaceChildren(...data.kids.map(k=>new Option(k.name,k.id,false,k.id===child_id)))
+  }
+  el('state').textContent=(data.online?'Сервер работает':'Сервер отключён')+' · Сдвиг времени в днях +'+data.days
+  el('network').dataset.action=data.online?'stop':'start'
+  el('network').textContent=data.online?'Отключить сервер':'Включить сервер'
+  if(op==='connect'&&data.online){
+   fill('parent',data.parent)
+   if(!fill('child',data.child))el('state').textContent+=' · Если ребёнок уже вошёл, для смены откройте настройки и выйдите.'
+  }else if(op!=='state'){
+   for(const id of ['child','parent'])el(id).contentWindow.dispatchEvent(new Event(data.online?'online':'offline'))
+  }
+ }catch{el('state').textContent='Не удалось выполнить действие. Проверьте окно локального сервера.'}
+ finally{document.querySelectorAll('button').forEach(b=>b.disabled=false)}
+}
+document.querySelectorAll('button').forEach(b=>b.onclick=()=>act(b.dataset.action))
+act('state')
+</script></body></html>

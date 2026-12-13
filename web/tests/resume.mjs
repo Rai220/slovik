@@ -1,0 +1,177 @@
+import { chromium } from 'playwright'
+import { readFile } from 'node:fs/promises'
+import assert from 'node:assert/strict'
+import vm from 'node:vm'
+const base = process.env.TEST_PAGE_ROOT
+const api = process.env.TEST_API
+if (!base?.startsWith('http://127.0.0.1:') || !api?.startsWith('http://127.0.0.1:'))
+  throw Error('Local test only')
+const pass = await readFile(process.env.TEST_KEY, 'utf8')
+const call = async (path, data, token) => {
+  const r = await fetch(api + path, {
+    method: data ? 'POST' : 'GET',
+    body: JSON.stringify(data),
+    headers: {
+      'Content-Type': 'application/json',
+      'Idempotency-Key': crypto.randomUUID(),
+      ...(token ? { Authorization: 'Bearer ' + token } : {}),
+    },
+  })
+  assert.ok(r.ok, path + ' ' + r.status)
+  return r.json()
+}
+const { token } = await call('login', { role: 'parent', code: pass })
+const { id } = await call('children', { name: 'Вера' }, token)
+const { code } = await call('children/' + id + '/code', {}, token)
+await call(
+  'words/batch',
+  {
+    child_ids: [id],
+    dry_run: false,
+    items: [
+      { en: 'window', ru: 'окно' },
+      { en: 'door', ru: 'дверь' },
+    ],
+  },
+  token,
+)
+const b = await chromium.launch()
+const ctx = await b.newContext({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true })
+let page = await ctx.newPage()
+const btn = (name) => page.getByRole('button', { name, exact: true }).first().click({ timeout: 8000 })
+const ask = () => page.locator('.answer-box input')
+const report = () => call('stats?child_id=' + id, undefined, token)
+try {
+  await page.goto(base + 'child/')
+  await page.locator('input').fill(code)
+  await btn('Войти')
+  await page.getByText('Привет, Вера!').waitFor()
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => true))
+  await page.context().clearPermissions()
+  await btn('Настройки')
+  await page.getByRole('heading', { name: 'Напоминания' }).waitFor()
+  await btn('Главная')
+  await btn('Начать')
+  await btn('Попробовать')
+  await btn('Попробовать')
+  await ask().waitFor()
+  const answer = (await page.locator('.ask-head h1').innerText()) === 'окно' ? 'window' : 'door'
+  await ask().fill(answer)
+  await page.reload()
+  await btn('Продолжить')
+  await ask().waitFor()
+  await page.waitForFunction((a) => document.querySelector('.answer-box input')?.value === a, answer)
+  let recorded = false
+  await page.route('**/api/v1/practice/answer', async (route) => {
+    if (route.request().method() !== 'POST') {
+      return route.continue()
+    }
+    const r = await route.fetch()
+    recorded = r.ok()
+    await route.abort('failed')
+  })
+  await btn('Проверить')
+  await page.getByText('Пока нет связи').waitFor({ timeout: 9000 })
+  assert.ok(recorded)
+  assert.equal((await report()).attempts, 1)
+  await ctx.setOffline(true)
+  await page.close()
+  page = await ctx.newPage()
+  await page.goto(base + 'child/')
+  await page.getByText('Привет, Вера!').waitFor()
+  await btn('Продолжить')
+  await ask().waitFor({ timeout: 6000 })
+  const second = (await page.locator('.ask-head h1').innerText()) === 'окно' ? 'window' : 'door'
+  assert.notEqual(second, answer)
+  await ask().fill(second)
+  await btn('Проверить')
+  await page.getByText('Пока нет связи').waitFor()
+  await btn('На главную')
+  await btn('Добавить слово')
+  await page.getByPlaceholder('Например, wheel').fill('board')
+  await page.getByPlaceholder('колесо').fill('доска')
+  await btn('Сохранить')
+  await page.getByText(/Сохранено на телефоне/).waitFor()
+  await btn('Понятно')
+  await ctx.setOffline(false)
+  await page.locator('.feedback').first().waitFor({ timeout: 12000 })
+  await page.getByText('Дальше', { exact: true }).click()
+  await page.getByText('Дальше', { exact: true }).click()
+  await btn('Понятно')
+  const r = await report()
+  assert.deepEqual([r.attempts, r.checked, r.counts.correct, r.dictionary], [2, 2, 2, 3])
+  const cached = await page.evaluate(async () => {
+    const urls = []
+    for (const k of await caches.keys()) {
+      for (const r of await (await caches.open(k)).keys()) urls.push(r.url)
+    }
+    return urls
+  })
+  assert.ok(
+    cached.length > 0 && cached.every((url) => !url.includes('/api/') && !url.includes('/parent/')),
+  )
+  await call(
+    'devices/' +
+      (await call('devices', undefined, token)).devices.find((d) => d.child_id === id).id +
+      '/revoke',
+    {},
+    token,
+  )
+  await btn('Обновить')
+  await page.locator('.auth-field').waitFor({ timeout: 9000 })
+  assert.equal(
+    await page
+      .locator('body')
+      .innerText()
+      .then((t) => t.includes('Вера')),
+    false,
+  )
+  const keys = await page.evaluate(
+    async () =>
+      await new Promise((ok, fail) => {
+        const r = indexedDB.open(
+          'slovik-v1-' +
+            (new URL('../', location.href).pathname === '/slovik/'
+              ? ''
+              : new URL('../', location.href).pathname + ':') +
+            'child',
+        )
+        r.onerror = () => fail()
+        r.onsuccess = () => {
+          const req = r.result.transaction('state').objectStore('state').getAllKeys()
+          req.onsuccess = () => ok(req.result)
+        }
+      }),
+  )
+  assert.deepEqual(keys, [])
+  console.log(
+    'PASS entered text survives reload, lost acknowledgement, complete offline reopen, second offline answer and word, exact replay, revoked IDB cleared',
+  )
+} catch (e) {
+  await page.screenshot({ path: '../tmp/resume-error.png' })
+  throw e
+} finally {
+  await b.close()
+}
+const worker = await readFile(process.env.SLOVIK_DIST + '/child/sw.js', 'utf8')
+const listeners = {},
+  actions = []
+const self = {
+  registration: { scope: base + 'child/', showNotification: async (...a) => actions.push(a) },
+  navigator: { setAppBadge: async (n) => actions.push(n) },
+  addEventListener: (t, fn) => (listeners[t] = fn),
+}
+vm.runInNewContext(worker, { self, URL })
+let wait
+listeners.push({
+  data: { json: () => ({ badge: 7, extra: 'secret' }) },
+  waitUntil: (p) => {
+    wait = p
+  },
+})
+await wait
+assert.equal(actions[0][0], 'Словик')
+assert.equal(actions[0][1].body, 'Пора немного позаниматься!')
+assert.equal(actions[1], 7)
+assert.ok(!JSON.stringify(actions).includes('secret'))
+console.log('PASS service worker simulated notification and badge without personal content')

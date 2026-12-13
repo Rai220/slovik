@@ -1,0 +1,186 @@
+import { openDB } from 'idb'
+export const role: 'parent' | 'child' = /\/parent\/(?:index\.html)?$/.test(location.pathname)
+  ? 'parent'
+  : 'child'
+// Preserve existing sign-ins on the original path. Other forks on the same Pages
+// origin must not share offline queues, tokens or logout broadcasts accidentally.
+const project = new URL('../', location.href).pathname
+const storeRole = project === '/slovik/' ? role : project + ':' + role
+export const database = openDB('slovik-v1-' + storeRole, 1, {
+  upgrade(db) {
+    db.createObjectStore('state')
+  },
+})
+export async function get<T>(key: string): Promise<T | undefined> {
+  return (await database).get('state', key)
+}
+export async function put(key: string, value: unknown) {
+  await (await database).put('state', value, key)
+}
+export async function forget(key: string) {
+  await (await database).delete('state', key)
+}
+export type Login = { token: string; role: string; device_id: number; child_id: number | null }
+export class Failure extends Error {
+  constructor(
+    public status: number,
+    message: string,
+    public data?: unknown,
+  ) {
+    super(message)
+  }
+}
+let endpoint = ''
+export async function address() {
+  if (!endpoint) {
+    const r = await fetch('../config.json', { cache: 'no-cache', credentials: 'omit' })
+    if (!r.ok) throw Error('config')
+    const url = new URL((await r.json()).api)
+    if (
+      url.protocol !== 'https:' &&
+      !(location.hostname === '127.0.0.1' || location.hostname === 'localhost')
+    )
+      throw Error('HTTPS')
+    endpoint = url.href
+  }
+  return endpoint
+}
+const channel =
+  typeof BroadcastChannel === 'undefined' ? undefined : new BroadcastChannel('slovik-auth-' + storeRole)
+channel?.addEventListener('message', () => location.reload())
+let clearing = false
+export async function clearSession() {
+  if (clearing) return
+  clearing = true
+  if (role === 'child') {
+    try {
+      const reg = await navigator.serviceWorker?.getRegistration()
+      const sub = await reg?.pushManager?.getSubscription()
+      await sub?.unsubscribe()
+      if (navigator.clearAppBadge) await navigator.clearAppBadge()
+    } catch {
+      /* The server also removes all subscriptions on revocation. */
+    }
+  }
+  await (await database).clear('state')
+  channel?.postMessage('logout')
+  location.replace(location.pathname)
+}
+export async function logout() {
+  try {
+    await post('logout', {})
+  } catch (e) {
+    if (e instanceof Failure && e.status === 401) return
+    throw e
+  }
+  await clearSession()
+}
+export async function request<T>(path: string, body?: unknown, key?: string): Promise<T> {
+  const session = path === 'login' ? undefined : await get<Login>('login')
+  const headers: Record<string, string> = {}
+  if (session) headers.Authorization = 'Bearer ' + session.token
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  if (key) headers['Idempotency-Key'] = key
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), path === 'login' ? 40000 : 20000)
+  try {
+    const url = await address()
+    const r = await fetch(url + '/' + path, {
+      method: body === undefined ? 'GET' : 'POST',
+      body: body === undefined ? undefined : JSON.stringify(body),
+      headers,
+      credentials: 'omit',
+      cache: 'no-store',
+      redirect: 'error',
+      signal: controller.signal,
+    })
+    const data = await r.json().catch(() => undefined)
+    if (!r.ok || data === undefined) {
+      if (r.status === 401 && session && (await get<Login>('login'))?.token === session.token)
+        await clearSession()
+      if (r.status >= 500 || data === undefined) throw new Failure(0, 'Сервер временно недоступен')
+      const message =
+        typeof data?.detail === 'string'
+          ? data.detail
+          : (data?.errors?.[0]?.reason ?? 'Проверьте заполненные поля')
+      throw new Failure(r.status, message, data)
+    }
+    return data as T
+  } catch (e) {
+    if (e instanceof Failure) throw e
+    throw new Failure(0, 'Не удалось связаться с сервером')
+  } finally {
+    clearTimeout(timer)
+  }
+}
+export const post = <T = Record<string, unknown>>(path: string, body: unknown = {}, key?: string) =>
+  request<T>(path, body, key)
+export const message = (e: unknown) => (e instanceof Error ? e.message : 'Не удалось выполнить действие')
+export const offline = (e: unknown) => e instanceof Failure && e.status === 0
+export const uid = () => crypto.randomUUID()
+export const nowDate = (tz = 'Europe/Moscow') =>
+  new Intl.DateTimeFormat('sv-SE', { timeZone: tz }).format(new Date())
+export function shiftDay(day: string, n: number) {
+  const date = new Date(day + 'T12:00:00Z')
+  date.setUTCDate(date.getUTCDate() + n)
+  return date.toISOString().slice(0, 10)
+}
+let familyZone = 'Europe/Moscow'
+export function setZone(tz: string) {
+  familyZone = tz
+}
+export function dateTime(s?: string | null, day = true) {
+  if (!s) return 'Пока нет'
+  const d = new Date(s)
+  return d.toLocaleString('ru-RU', {
+    timeZone: familyZone,
+    ...(day ? { day: 'numeric', month: 'short' } : {}),
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+export function countText(n: number, one: string, few: string, many: string) {
+  return (
+    n +
+    ' ' +
+    (n % 100 >= 11 && n % 100 <= 14
+      ? many
+      : n % 10 === 1
+        ? one
+        : n % 10 >= 2 && n % 10 <= 4
+          ? few
+          : many)
+  )
+}
+export const wordsText = (n: number) => countText(n, 'слово', 'слова', 'слов')
+export const formNames: Record<string, string> = {
+  word: 'Слово',
+  v1: 'V1 · Начальная форма',
+  v2: 'V2 · Past Simple',
+  v3: 'V3 · Past Participle',
+}
+export const directionText: Record<string, string> = { en_ru: 'EN → RU', ru_en: 'RU → EN', written: '' }
+export const results: Record<string, string> = {
+  correct: 'Верно',
+  wrong: 'Ошибка',
+  dont_know: 'Не знаю',
+  hint: 'Подсказка',
+}
+export function deviceLabel() {
+  const u = navigator.userAgent
+  return /iPhone/.test(u)
+    ? 'iPhone'
+    : /iPad/.test(u)
+      ? 'iPad'
+      : /Android/.test(u)
+        ? 'Android'
+        : /Macintosh/.test(u)
+          ? 'Mac'
+          : /Windows/.test(u)
+            ? 'Windows'
+            : 'Браузер'
+}
+export function initWorker() {
+  if ('serviceWorker' in navigator && import.meta.env.PROD)
+    navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' }).catch(() => {})
+}

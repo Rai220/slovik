@@ -1,0 +1,33 @@
+{
+  "name": "slovik-family",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5196 --strictPort",
+    "build": "tsc --noEmit && vite build && node package-pwa.mjs",
+    "preview": "vite preview --host 127.0.0.1 --port 4196 --strictPort",
+    "test": "cd .. && .venv/bin/python -m ops.e2e",
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@fontsource-variable/nunito": "5.3.1",
+    "idb": "8.0.4",
+    "lucide-react": "1.91.0",
+    "papaparse": "5.7.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0",
+    "@types/node": "26.6.12",
+    "@types/papaparse": "5.5.2",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "prettier": "3.10.2",
+    "sharp": "0.35.6",
+    "typescript": "7.0.2",
+    "vite": "8.4.2"
+  }
+}
