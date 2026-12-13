@@ -1,9 +1,9 @@
-const VERSION = '86b10e603223'
+const VERSION = '4c218db457fc'
 const ROLE = 'parent'
 const PROJECT = new URL('../', self.registration.scope).pathname
 const PREFIX = 'slovik-' + (PROJECT === '/slovik/' ? '' : PROJECT + ':') + ROLE + '-'
 const SHELL = new URL('./', self.registration.scope).href
-const FILES = ["/slovik/parent/","/slovik/config.json","/slovik/parent/manifest.webmanifest","/slovik/parent/icon-192.png","/slovik/parent/icon-180.png","/slovik/parent/icon-512.png","/slovik/parent/maskable.png","/slovik/assets/parent-DIij3KI1.js","/slovik/assets/parent-s2IRiwbY.css","/slovik/assets/word-CHm3eS65.js","/slovik/assets/word-BKRQ96_z.css","/slovik/assets/mark-BQRW3EJx.svg","/slovik/assets/bird-BvHjp-OF.svg","/slovik/assets/nunito-cyrillic-wght-normal-CY6AOgYE.woff2","/slovik/assets/nunito-latin-wght-normal-BzFMHfZw.woff2"]
+const FILES = ["/slovik/parent/","/slovik/config.json","/slovik/parent/manifest.webmanifest","/slovik/parent/icon-192.png","/slovik/parent/icon-180.png","/slovik/parent/icon-512.png","/slovik/parent/maskable.png","/slovik/assets/parent-ti1KrdLW.js","/slovik/assets/parent-s2IRiwbY.css","/slovik/assets/word-BQ8xsyr5.js","/slovik/assets/word-BKRQ96_z.css","/slovik/assets/mark-BQRW3EJx.svg","/slovik/assets/bird-BvHjp-OF.svg","/slovik/assets/nunito-cyrillic-wght-normal-CY6AOgYE.woff2","/slovik/assets/nunito-latin-wght-normal-BzFMHfZw.woff2"]
 self.addEventListener('install', (event) => {
   event.waitUntil(
     (async () => {
@@ -35,14 +35,9 @@ self.addEventListener('fetch', (event) => {
     (async () => {
       const cache = await caches.open(PREFIX + VERSION)
       const local = await cache.match(isPage ? SHELL : url.pathname)
-      if (!isPage && !url.pathname.endsWith('/config.json') && local) return local
-      try {
-        const response = await fetch(req, { cache: 'no-cache' })
-        return response.ok || !local ? response : local
-      } catch (error) {
-        if (local) return local
-        throw error
-      }
+      // The manifest hash covers both HTML and config. Install a new version
+      // atomically instead of making a slow network the gate to every launch.
+      return local || fetch(req, { cache: 'no-cache' })
     })(),
   )
 })
