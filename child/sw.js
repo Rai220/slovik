@@ -1,8 +1,9 @@
-const VERSION = '328f27aaace3'
+const VERSION = 'e87c51897d24'
 const ROLE = 'child'
-const PREFIX = 'slovik-' + ROLE + '-'
+const PROJECT = new URL('../', self.registration.scope).pathname
+const PREFIX = 'slovik-' + (PROJECT === '/slovik/' ? '' : PROJECT + ':') + ROLE + '-'
 const SHELL = new URL('./', self.registration.scope).href
-const FILES = ["/slovik/child/","/slovik/config.json","/slovik/child/manifest.webmanifest","/slovik/child/icon-192.png","/slovik/child/icon-180.png","/slovik/child/icon-512.png","/slovik/child/maskable.png","/slovik/assets/child-DE9zqMUY.js","/slovik/assets/child-ClicYjOb.css","/slovik/assets/word-DJY6Ilbo.js","/slovik/assets/word--rX3clxx.css","/slovik/assets/mark-BQRW3EJx.svg","/slovik/assets/bird-BvHjp-OF.svg","/slovik/assets/nunito-cyrillic-wght-normal-CY6AOgYE.woff2","/slovik/assets/nunito-latin-wght-normal-BzFMHfZw.woff2"]
+const FILES = ["/slovik/child/","/slovik/config.json","/slovik/child/manifest.webmanifest","/slovik/child/icon-192.png","/slovik/child/icon-180.png","/slovik/child/icon-512.png","/slovik/child/maskable.png","/slovik/assets/child-pYsjM87i.js","/slovik/assets/child-ClicYjOb.css","/slovik/assets/word-CECcdcVV.js","/slovik/assets/word--rX3clxx.css","/slovik/assets/mark-BQRW3EJx.svg","/slovik/assets/bird-BvHjp-OF.svg","/slovik/assets/nunito-cyrillic-wght-normal-CY6AOgYE.woff2","/slovik/assets/nunito-latin-wght-normal-BzFMHfZw.woff2"]
 self.addEventListener('install', (event) => {
   event.waitUntil(
     (async () => {
