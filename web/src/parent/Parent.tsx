@@ -248,7 +248,7 @@ export default function Parent({ session }: { session: Login }) {
   const generation = useRef(0)
   // This cache is scoped to the mounted, signed-in application. Never persist
   // family reports in the learner's IndexedDB or in the service worker.
-  const recent = useRef(new Map<string, Dashboard>())
+  const recent = useRef(new Map<string, { value: Dashboard; at: number; rev: number }>())
   const refresh = () => update((v) => v + 1)
   function navigate(t: Tab) {
     change(t)
@@ -306,14 +306,27 @@ export default function Parent({ session }: { session: Login }) {
         })
         const key = params.toString()
         const cacheable = tab !== 'access' && !plan
-        const saved = cacheable && recent.current.get(key)
+        const snapshot = cacheable ? recent.current.get(key) : undefined
+        const saved = snapshot?.value
         if (saved) {
           setReportView(tab)
           setReports(saved.reports)
+          if (
+            snapshot &&
+            snapshot.rev === rev &&
+            Date.now() - snapshot.at < 15000 &&
+            saved.family.today === nowDate(saved.family.timezone)
+          ) {
+            setFamily(saved.family)
+            time(
+              new Date(snapshot.at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }),
+            )
+            return
+          }
         }
         // The library and today's progress often have exactly the same rows.
         // Reuse a different view only when the server confirms an exact match.
-        const basis = saved || (cacheable ? [...recent.current.values()].at(-1) : undefined)
+        const basis = saved || (cacheable ? [...recent.current.values()].at(-1)?.value : undefined)
         if (cacheable) params.set('compact', 'true')
         if (basis?.revision) params.set('known', basis.revision)
         const raw = await request<Dashboard | { unchanged: true }>('parent/dashboard?' + params)
@@ -328,7 +341,7 @@ export default function Parent({ session }: { session: Login }) {
         if (cacheable && result.revision) {
           const history = recent.current
           history.delete(key)
-          history.set(key, result)
+          history.set(key, { value: result, at: Date.now(), rev })
           if (history.size > 6) history.delete(history.keys().next().value!)
         }
         setZone(info.timezone)

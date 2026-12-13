@@ -110,29 +110,28 @@ export async function request<T>(path: string, body?: unknown, key?: string): Pr
   const safe = body === undefined || path === 'practice/pack' || path === 'parts'
   const alternate = !key && replayable(path, body)
   const preferSocket = alternate && !!retryURL && Date.now() < reconnectUntil
+  // HTTPS can keep reusing an unresponsive connection. After a successful
+  // switch, give a dropped handshake one fresh attempt before returning to it.
   try {
     return await send<T>(
       path,
       body,
       key,
-      preferSocket ? 6000 : alternate ? 3500 : safe ? 10000 : 20000,
+      preferSocket ? 3500 : alternate ? 3000 : safe ? 10000 : 20000,
       preferSocket,
     )
   } catch (e) {
     if (!offline(e) || !navigator.onLine) throw e
-    if (preferSocket) {
-      reconnectUntil = 0
-      return await send<T>(path, body, key, 10000)
-    }
     if (alternate && retryURL) {
       try {
-        return await send<T>(path, body, key, 8500, true)
+        return await send<T>(path, body, key, preferSocket ? 5000 : 7000, true)
       } catch (retryError) {
         if (!offline(retryError) || !navigator.onLine) throw retryError
+        reconnectUntil = 0
       }
     }
-    if (!safe) throw e
-    return await send<T>(path, body, key, 12000)
+    if (!safe && !preferSocket) throw e
+    return await send<T>(path, body, key, 10000)
   }
 }
 async function send<T>(

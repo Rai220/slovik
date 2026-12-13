@@ -44,8 +44,18 @@ for (const engine of [chromium, webkit]) {
     const btn = (name) => p.getByRole('button', { name, exact: true }).first()
     await p.addInitScript(() => {
       const send = window.fetch.bind(window)
+      const Native = window.WebSocket
+      let attempts = 0
+      window.WebSocket = class extends Native {
+        constructor(url, protocols) {
+          if (++attempts === 2) throw new TypeError('Interrupted reconnect')
+          super(url, protocols)
+        }
+      }
       window.httpPack = 0
+      window.httpSync = 0
       window.fetch = async (input, init) => {
+        if (String(input).endsWith('/practice/sync')) window.httpSync++
         if (String(input).endsWith('/practice/pack')) {
           ++window.httpPack
           await new Promise((_, reject) =>
@@ -69,6 +79,7 @@ for (const engine of [chromium, webkit]) {
     await p.getByText('Правильно!').waitFor()
     await btn('Итоги').click()
     await p.locator('.summary-word small').first().waitFor()
+    assert.equal(await p.evaluate(() => window.httpSync), 0)
     const report = await call('stats?child_id=' + id, undefined, token)
     assert.deepEqual([report.attempts, report.counts.correct], [1, 1])
     const device = (await call('devices', undefined, token)).devices.find((d) => d.child_id === id)
