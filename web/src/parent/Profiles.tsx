@@ -11,11 +11,17 @@ import {
 } from 'lucide-react'
 import { dateTime, logout, message, post, request, uid } from '../api'
 import type { Notice, Profile } from '../types'
-import Invitations from './Invitations'
+import Invitations, { type Pending } from './Invitations'
 import { Copy, Dialog, InfoInstall, Spinner, Status } from '../shared'
 
 export type Family = {
   can_invite?: boolean
+  access?: {
+    devices: Device[]
+    disabled: { id: number; name: string }[]
+    keys: Key[]
+    invites: Pending[]
+  }
   profiles: Profile[]
   timezone: string
   device_id: number
@@ -504,29 +510,16 @@ function NewKey({ profiles, close }: { profiles: Profile[]; close: () => void })
   )
 }
 export function Access({ family, refresh }: { family: Family; refresh: () => void }) {
-  const [devices, update] = useState<{ devices: Device[]; disabled: { id: number; name: string }[] }>()
-  const [keys, setKeys] = useState<Key[]>([])
+  const devices = family.access
+  const keys = devices?.keys ?? []
   const [add, newKey] = useState(false)
   const [tested, setTested] = useState<number>()
   const [error, warn] = useState('')
   const [action, confirm] = useState<{ label: string; f: () => Promise<void> }>()
   const [busy, wait] = useState(false)
-  function load() {
-    Promise.all([
-      request<{ devices: Device[]; disabled: { id: number; name: string }[] }>('devices'),
-      request<Key[]>('keys'),
-    ])
-      .then(([d, k]) => {
-        update(d)
-        setKeys(k)
-      })
-      .catch((e) => warn(message(e)))
-  }
-  useEffect(load, [family])
   const lookup = (id: number) => family.profiles.find((p) => p.id === id)?.name || 'Приостановлен'
   async function change(url: string, body: object = {}) {
     await post(url, body)
-    load()
     refresh()
   }
   async function run() {
@@ -599,7 +592,7 @@ export function Access({ family, refresh }: { family: Family; refresh: () => voi
         ))}
         <InfoInstall />
       </section>
-      {family.can_invite && <Invitations revision={family} />}
+      {family.can_invite && <Invitations list={devices?.invites ?? []} refresh={refresh} />}
       <section className="panel stack">
         <div className="spread wrap">
           <h2 className="row">
@@ -643,7 +636,7 @@ export function Access({ family, refresh }: { family: Family; refresh: () => voi
             profiles={family.profiles}
             close={() => {
               newKey(false)
-              load()
+              refresh()
             }}
           />
         )}

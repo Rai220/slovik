@@ -1,6 +1,12 @@
 """Document the common transport and the response shapes used by the Hermes client."""
 
 from ninja import NinjaAPI
+from ninja.renderers import JSONRenderer
+
+
+class CompactJSON(JSONRenderer):
+    json_dumps_params = {"ensure_ascii": False, "separators": (",", ":")}
+
 
 ERRORS = {
     400: "Не удалось разобрать JSON или отсутствует обязательный Idempotency-Key",

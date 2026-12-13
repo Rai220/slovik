@@ -106,7 +106,7 @@ export default function Library({
               Продолжить
             </button>
             {!home.adult && (
-              <button className="subtle" disabled={offline} onClick={() => ask(true)}>
+              <button className="subtle" onClick={() => ask(true)}>
                 Подсказка
               </button>
             )}
@@ -182,7 +182,6 @@ export default function Library({
             </button>
             <button
               className="soft"
-              disabled={offline}
               onClick={() => {
                 ask(false)
                 hint()

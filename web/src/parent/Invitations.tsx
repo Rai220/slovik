@@ -1,33 +1,18 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { UserRoundPlus, UsersRound, Link2 } from 'lucide-react'
 import { dateTime, message, post, request } from '../api'
 import { Copy, Dialog, Spinner, Status } from '../shared'
 
-type Pending = { id: string; note: string; created: string }
+export type Pending = { id: string; note: string; created: string }
 type Grant = { code: string; link: string }
 
-export default function Invitations({ revision }: { revision: object }) {
-  const [list, setList] = useState<Pending[]>([])
+export default function Invitations({ list, refresh }: { list: Pending[]; refresh: () => void }) {
   const [dialog, open] = useState(false)
   const [chosen, select] = useState<Pending>()
   const [note, rename] = useState('')
   const [grant, setGrant] = useState<Grant>()
   const [busy, wait] = useState(false)
   const [error, warn] = useState('')
-  const [refresh, update] = useState(0)
-  useEffect(() => {
-    let live = true
-    request<Pending[]>('family-invites')
-      .then((rows) => {
-        if (live) setList(rows)
-      })
-      .catch((e) => {
-        if (live) warn(message(e))
-      })
-    return () => {
-      live = false
-    }
-  }, [revision, refresh])
   async function create() {
     if (busy) return
     wait(true)
@@ -38,7 +23,7 @@ export default function Invitations({ revision }: { revision: object }) {
       warn(message(e))
     } finally {
       wait(false)
-      update((n) => n + 1)
+      refresh()
     }
   }
   async function show(item: Pending) {
@@ -50,7 +35,7 @@ export default function Invitations({ revision }: { revision: object }) {
       open(true)
     } catch (e) {
       warn(message(e))
-      update((n) => n + 1)
+      refresh()
     } finally {
       wait(false)
     }
@@ -74,7 +59,7 @@ export default function Invitations({ revision }: { revision: object }) {
       warn(message(e))
     } finally {
       wait(false)
-      update((n) => n + 1)
+      refresh()
     }
   }
   return (

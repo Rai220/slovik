@@ -48,6 +48,7 @@ INSTALLED_APPS = ["trainer"]
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "trainer.middleware.Boundary",
+    "django.middleware.gzip.GZipMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"

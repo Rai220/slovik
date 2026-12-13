@@ -61,18 +61,24 @@ try {
   await btn('Продолжить')
   await ask().waitFor()
   await page.waitForFunction((a) => document.querySelector('.answer-box input')?.value === a, answer)
-  let recorded = false
-  await page.route('**/api/v1/practice/answer', async (route) => {
+  let finish
+  const recorded = new Promise((resolve) => {
+    finish = resolve
+  })
+  await page.route('**/api/v1/practice/sync', async (route) => {
     if (route.request().method() !== 'POST') {
       return route.continue()
     }
     const r = await route.fetch()
-    recorded = r.ok()
+    finish(r.ok())
     await route.abort('failed')
   })
   await btn('Проверить')
-  await page.getByText('Пока нет связи').waitFor({ timeout: 9000 })
-  assert.ok(recorded)
+  await page.getByText('Правильно!').waitFor()
+  await btn('К началу')
+  assert.ok(
+    await Promise.race([recorded, new Promise((resolve) => setTimeout(() => resolve(false), 7000))]),
+  )
   assert.equal((await report()).attempts, 1)
   await ctx.setOffline(true)
   await page.close()
@@ -80,12 +86,16 @@ try {
   await page.goto(base + 'child/')
   await page.getByText('Привет, Вера!').waitFor()
   await btn('Продолжить')
+  await page.getByText('Правильно!').waitFor({ timeout: 5000 })
+  await btn('Дальше')
   await ask().waitFor({ timeout: 6000 })
   const second = (await page.locator('.ask-head h1').innerText()) === 'окно' ? 'window' : 'door'
   assert.notEqual(second, answer)
   await ask().fill(second)
   await btn('Проверить')
-  await page.getByText('Пока нет связи').waitFor()
+  await page.getByText('Правильно!').waitFor()
+  await btn('Итоги')
+  await page.locator('.summary').waitFor()
   await btn('На главную')
   await btn('Добавить слово')
   await page.getByPlaceholder('Например, wheel').fill('board')
@@ -94,9 +104,7 @@ try {
   await page.getByText(/Сохранено на телефоне/).waitFor()
   await btn('Понятно')
   await ctx.setOffline(false)
-  await page.locator('.feedback').first().waitFor({ timeout: 12000 })
-  await page.getByText('Дальше', { exact: true }).click()
-  await page.getByText('Дальше', { exact: true }).click()
+  await page.getByText('Сохранённые данные отправлены.').waitFor({ timeout: 12000 })
   await btn('Понятно')
   const r = await report()
   assert.deepEqual([r.attempts, r.checked, r.counts.correct, r.dictionary], [2, 2, 2, 3])

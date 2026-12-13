@@ -10,7 +10,6 @@ import {
   SkipForward,
   Star,
   Timer,
-  WifiOff,
 } from 'lucide-react'
 import { dateTime, formNames, get, put, wordsText } from '../api'
 import { AudioButton, Bird, Dialog, Score, Spinner, Status } from '../shared'
@@ -228,13 +227,15 @@ export function FeedbackView({ step: s }: { step: Feedback }) {
       </div>
       {s.example && <p className="example">{s.example}</p>}
       {s.explanation && <p>{s.explanation}</p>}
-      <div className="center-en wrap row">
-        <Score value={s.score} label={s.label} />
-        <small className="row">
-          <Timer size={16} />
-          Повтор {dateTime(s.due)}
-        </small>
-      </div>
+      {s.score !== undefined && s.label && s.due && (
+        <div className="center-en wrap row">
+          <Score value={s.score} label={s.label} />
+          <small className="row">
+            <Timer size={16} />
+            Повтор {dateTime(s.due)}
+          </small>
+        </div>
+      )}
     </div>
   )
 }
@@ -287,20 +288,14 @@ export default function Study({
   submit,
   busy,
   back,
-  isOffline,
-  tryAgain,
-  more,
   choose,
 }: {
   choose: (c: Choice) => void
-  step: Step | null
+  step: Step
   next: (intro?: number) => void
   submit: (p: Answer) => void
   busy: boolean
   back: () => void
-  isOffline: boolean
-  tryAgain: () => void
-  more: () => void
 }) {
   const position = s && s.kind !== 'summary' ? s : null
   return (
@@ -321,30 +316,6 @@ export default function Study({
         )}
       </div>
       <div className="panel study-card">
-        {!s && (
-          <div className="empty">
-            {busy ? (
-              <>
-                <Spinner />
-                <h3>Готовим задание</h3>
-              </>
-            ) : (
-              <>
-                <WifiOff />
-                <h3>Пока нет связи</h3>
-                <p>Сохранённые ответы отправятся сами, когда сервер станет доступен.</p>
-                <button className="primary" onClick={tryAgain}>
-                  <RotateCw />
-                  Повторить отправку
-                </button>
-                <button className="soft" onClick={more}>
-                  Заниматься без связи
-                </button>
-                <button onClick={back}>На главную</button>
-              </>
-            )}
-          </div>
-        )}
         {s?.kind === 'adult' && <Adult step={s} choose={choose} busy={busy} />}
         {s?.kind === 'intro' && (
           <div className="stack">
@@ -354,11 +325,7 @@ export default function Study({
               </span>
             </div>
             <WordView word={s} />
-            <button
-              disabled={busy || isOffline}
-              onClick={() => next(s.intro_id)}
-              className="primary large full"
-            >
+            <button disabled={busy} onClick={() => next(s.intro_id)} className="primary large full">
               {busy ? (
                 <Spinner />
               ) : (
@@ -409,15 +376,20 @@ export default function Study({
                   {w.ok ? <Check color="#128261" /> : <RotateCw color="#976222" />}
                   <b>{w.ru}</b>
                 </div>
-                <small>Повтор {dateTime(w.due)}</small>
+                {w.due && <small>Повтор {dateTime(w.due)}</small>}
               </div>
             ))}
-            {s.home.available > 0 && (
+            {s.pending && (
+              <p role="status">
+                Ответы сохранены на устройстве. Время повторов появится после синхронизации.
+              </p>
+            )}
+            {!s.pending && s.home.available > 0 && (
               <button className="primary large" onClick={() => next()} disabled={busy}>
                 Ещё подход · {wordsText(s.home.available)}
               </button>
             )}
-            {s.home.later > 0 && <p>На завтра останется ещё {wordsText(s.home.later)}.</p>}
+            {!s.pending && s.home.later > 0 && <p>На завтра останется ещё {wordsText(s.home.later)}.</p>}
             <button className="soft large" onClick={back}>
               На главную
             </button>

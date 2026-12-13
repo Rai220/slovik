@@ -4,6 +4,7 @@ import {
   BookOpen,
   ChevronRight,
   CloudCheck,
+  CloudUpload,
   House,
   Plus,
   RefreshCw,
@@ -15,20 +16,21 @@ import {
 } from 'lucide-react'
 import {
   dateTime,
-  get,
+  Failure,
   message,
   offline,
   post,
-  put,
   request,
   setZone,
   wordsText,
   type Login,
 } from '../api'
 import { Bird, Brand, Dialog, Empty, Spinner, Status } from '../shared'
-import type { Answer, Home, Prompt, Step, Word } from '../types'
+import type { Home, Word } from '../types'
 import { enqueue, pending, sync, type OfflineState, type Result } from './outbox'
-import Study, { FeedbackView, type Choice } from './Study'
+import { display, move, type Lesson, type Receipt, type Packet } from './pack'
+import { load, store, type Snapshot } from './lesson-store'
+import Study, { FeedbackView } from './Study'
 import Add from './Add'
 import Library from './Library'
 import Settings from './Settings'
@@ -160,10 +162,14 @@ function Today({
   )
 }
 export default function Child({ session }: { session: Login }) {
-  const [state, setState] = useState<OfflineState>()
+  const [snapshot, setSnapshot] = useState<Snapshot>()
+  const current = useRef<Snapshot | undefined>(undefined)
+  const state = snapshot?.state
+  const lesson = snapshot?.lesson
+  const step = state && lesson ? display(lesson, state.home) : null
   const [tab, go] = useState<Tab>(location.hash === '#activity' ? 'settings' : 'home')
+  const page = useRef(tab)
   const [activity, setActivity] = useState<Activity | null>(null)
-  const [step, setStep] = useState<Step | null>(null)
   const [busy, wait] = useState(false)
   const [error, warn] = useState('')
   const [disconnected, lost] = useState(!navigator.onLine)
@@ -172,106 +178,173 @@ export default function Child({ session }: { session: Login }) {
   const [retryItems, restore] = useState<Word[]>()
   const [notice, notify] = useState<Result[]>([])
   const [synching, spin] = useState(false)
-  const lock = useRef(false)
-  const refreshRequested = useRef(false)
-  const current = useRef<OfflineState | undefined>(undefined)
-  const progress = useRef<Step | null>(null)
+  const [conflict, setConflict] = useState('')
+  const [confirm, ask] = useState(false)
   const active = useRef(true)
-  function view(s: Step | null) {
-    progress.current = s
-    setStep(s)
-  }
+  const saving = useRef(Promise.resolve())
+  const inFlight = useRef<Promise<void> | null>(null)
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const retry = useRef(0)
+  const pressing = useRef(false)
+
   function navigate(t: Tab) {
+    page.current = t
     go(t)
     warn('')
     window.scrollTo(0, 0)
   }
-  async function save(value: OfflineState) {
-    if (!active.current || session.child_id !== value.home.id) return
-    setZone(value.timezone)
+  function displaySnapshot(value: Snapshot) {
     current.current = value
-    setState(value)
-    await put('safe', value)
+    setZone(value.state.timezone)
+    setSnapshot(value)
   }
-  async function fetchState() {
-    // Keep the narrow family view in memory only. Never add it to the learner's offline cache.
-    const { activity: familyToday, ...value } = await request<
-      OfflineState & { activity?: Activity | null }
-    >('practice/state?with_activity=true')
-    setActivity(familyToday ?? null)
-    if (current.current && !!current.current.home.adult !== !!value.home.adult) {
-      view(null)
-      go('home')
-    }
-    const currentStep = progress.current
-    if (currentStep?.kind === 'question' && currentStep.ticket && !value.question) {
-      value.question = currentStep
-      value.reserve = value.reserve.filter((q) => q.question_id !== currentStep.question_id)
-    }
-    await save(value)
-    lost(false)
+  // Only serialize the short local writes. A slow server never holds the UI lock.
+  function change(fn: (old?: Snapshot) => Snapshot | undefined) {
+    const next = saving.current.then(async () => {
+      if (!active.current) return
+      const old = current.current
+      const value = fn(old)
+      if (!value || value === old || session.child_id !== value.state.home.id) return
+      await store(session, old, value)
+      displaySnapshot(value)
+    })
+    saving.current = next.catch(() => {})
+    return next
+  }
+
+  async function download() {
+    const before = current.current
+    const { activity, pack, ...state } = await post<
+      OfflineState & {
+        activity?: Activity | null
+        pack: Packet | null
+      }
+    >('practice/pack')
+    if (!active.current) return
+    // Family data is deliberately excluded from the offline database.
+    setActivity(activity ?? null)
+    await change((old) => {
+      if (old !== before || old?.lesson?.dirty) return
+      if (page.current === 'study' && old?.lesson?.phase !== 'done') return
+      const lesson = pack
+        ? {
+            ...pack,
+            dirty: false,
+            device: session.device_id,
+            since: old?.lesson?.packet === pack.packet ? old.lesson.since : Date.now(),
+            receipt: old?.lesson?.packet === pack.packet ? old.lesson.receipt : undefined,
+          }
+        : undefined
+      return { state, lesson }
+    })
     if (
       navigator.setAppBadge &&
       typeof Notification !== 'undefined' &&
       Notification.permission === 'granted'
     ) {
-      const n = value.home.available
+      const n = state.home.available
       void (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {})
     }
+  }
+  async function upload(p: Lesson) {
+    const { packet, lesson_id, phase, events } = p
+    const receipt = await post<Receipt>('practice/sync', { packet, lesson_id, phase, events })
+    if (receipt.packet !== packet || receipt.phase !== phase || receipt.accepted !== events.length)
+      throw new Failure(0, 'Сервер не подтвердил ответы')
+    await change((old) => {
+      const latest = old?.lesson
+      if (!old || latest?.packet !== packet) return
+      // More taps may have been recorded since this request began.
+      const dirty = latest.events.length !== events.length || latest.phase !== phase
+      const state = receipt.summary ? { ...old.state, home: receipt.summary.home } : old.state
+      return { state, lesson: { ...latest, dirty, receipt } }
+    })
+    setConflict('')
   }
   async function updateQueue() {
     const n = (await pending()).length
     count(n)
-    if (n) lost(true)
     return n
   }
-  async function refresh() {
-    if (!active.current) return
-    // A reconnect can arrive while the first offline render still owns the lock.
-    // Coalesce refreshes, but never lose the last online event.
-    if (lock.current) {
-      refreshRequested.current = true
+  function schedule(delay = 12000) {
+    if (timer.current !== undefined && delay) return
+    clearTimeout(timer.current)
+    timer.current = setTimeout(() => {
+      timer.current = undefined
+      if (current.current?.lesson?.dirty) void refresh(false)
+    }, delay)
+  }
+  async function exchange(reload: boolean) {
+    if (!navigator.onLine) {
+      lost(true)
       return
     }
-    lock.current = true
     spin(true)
-    warn('')
     try {
-      const results = await sync()
-      if (results.length) {
-        notify((old) => [...old, ...results])
-        if (progress.current === null) go('home')
+      await saving.current
+      const p = current.current?.lesson
+      if (p?.dirty) {
+        try {
+          await upload(p)
+        } catch (e) {
+          if (e instanceof Failure && [404, 409, 422].includes(e.status)) {
+            setConflict(e.message)
+            lost(false)
+            return
+          }
+          throw e
+        }
       }
-      await updateQueue()
-      if (!navigator.onLine) {
-        lost(true)
-        return
+      // Preserve old-version queued answers and independently added words.
+      if (await updateQueue()) {
+        const results = await sync()
+        if (results.length) notify((old) => [...old, ...results])
+        if (await updateQueue()) throw new Failure(0, 'Отложенная отправка')
+        reload = true
       }
-      await fetchState()
-      await updateQueue()
+      if (reload && !current.current?.lesson?.dirty && page.current !== 'study') await download()
+      else if (reload && !p?.dirty) await request('me')
+      retry.current = 0
+      lost(false)
+      warn('')
     } catch (e) {
-      if (offline(e)) lost(true)
-      else warn(message(e))
+      if (offline(e)) {
+        retry.current++
+        if (!navigator.onLine || retry.current >= 2 || !current.current) lost(true)
+        if (retry.current === 1 && navigator.onLine && active.current)
+          setTimeout(() => {
+            if (active.current && retry.current === 1) void refresh()
+          }, 1800)
+      } else warn(message(e))
     } finally {
       spin(false)
-      lock.current = false
-      if (refreshRequested.current) {
-        refreshRequested.current = false
-        if (navigator.onLine && active.current) void refresh()
-      }
     }
+  }
+  function refresh(reload = true): Promise<void> {
+    if (!active.current) return Promise.resolve()
+    if (inFlight.current) {
+      const existing = inFlight.current
+      return existing.then(() => {
+        if (
+          active.current &&
+          !inFlight.current &&
+          (current.current?.lesson?.dirty || (reload && page.current !== 'study'))
+        )
+          return refresh(reload)
+      })
+    }
+    const job = exchange(reload).finally(() => {
+      inFlight.current = null
+    })
+    inFlight.current = job
+    return job
   }
   useEffect(() => {
     active.current = true
     async function boot() {
       try {
-        const saved = await get<OfflineState>('safe')
-        if (saved && saved.home.id === session.child_id) {
-          setZone(saved.timezone)
-          current.current = saved
-          setState(saved)
-          if (saved.question?.ticket) view(saved.question)
-        }
+        const saved = await load(session)
+        if (saved) displaySnapshot(saved)
         await updateQueue()
         await refresh()
       } catch (e) {
@@ -279,29 +352,34 @@ export default function Child({ session }: { session: Login }) {
       }
     }
     void boot()
-    const update = () => {
+    function update() {
       if (document.visibilityState === 'visible') void refresh()
+      else if (current.current?.lesson?.dirty) void refresh(false)
     }
     const unavailable = () => lost(true)
     window.addEventListener('online', update)
     window.addEventListener('offline', unavailable)
     document.addEventListener('visibilitychange', update)
     const onWorkerMessage = (event: MessageEvent) => {
-      if (event.data?.type === 'show-family') {
-        navigate('settings')
-        void refresh()
-      } else update()
+      if (event.data?.type === 'show-family') navigate('settings')
+      update()
     }
     if (location.hash === '#activity')
       history.replaceState(null, '', location.pathname + location.search)
     navigator.serviceWorker?.addEventListener('message', onWorkerMessage)
-    const timer = setInterval(() => {
-      if (current.current?.home && document.visibilityState === 'visible' && !progress.current)
+    const poll = setInterval(() => {
+      if (
+        current.current &&
+        document.visibilityState === 'visible' &&
+        page.current !== 'study' &&
+        !inFlight.current
+      )
         void refresh()
     }, 60000)
     return () => {
       active.current = false
-      clearInterval(timer)
+      clearInterval(poll)
+      clearTimeout(timer.current)
       window.removeEventListener('online', update)
       window.removeEventListener('offline', unavailable)
       document.removeEventListener('visibilitychange', update)
@@ -310,160 +388,29 @@ export default function Child({ session }: { session: Login }) {
   }, [])
   useEffect(() => {
     if (!disconnected) return
-    const retry = () => {
-      if (document.visibilityState === 'visible' && navigator.onLine && !lock.current) void refresh()
+    const retryNow = () => {
+      if (document.visibilityState === 'visible' && navigator.onLine && !inFlight.current) void refresh()
     }
-    // Some WebKit versions do not emit online after restoring an offline page.
-    const initial = setTimeout(retry, 1800)
-    const timer = setInterval(retry, 18000)
-    return () => {
-      clearTimeout(initial)
-      clearInterval(timer)
-    }
+    const interval = setInterval(retryNow, 18000)
+    return () => clearInterval(interval)
   }, [disconnected])
-  async function useReserve() {
-    const st = current.current
-    if (!st) return
-    if (st.home.adult) {
-      view(null)
-      warn('Для показа перевода нужна связь. Повтори, когда сервер станет доступен.')
-      return
-    }
-    const pendingRows = await pending()
-    const submitted = new Set(
-      pendingRows.flatMap((o) => (o.path === 'practice/answer' ? [o.body.question_id] : [])),
-    )
-    const available = st.reserve.filter(
-      (q) => !submitted.has(q.question_id) && new Date(q.opens_at!).getTime() <= Date.now(),
-    )
-    const done = submitted.size
-    const q = st.question && !submitted.has(st.question.question_id) ? st.question : available[0]
-    if (!q) {
-      view(null)
-      warn('Больше нет сохранённых заданий. Можно добавить слова или вернуться после подключения.')
-      return
-    }
-    const prompt = {
-      ...q,
-      done: q.done ?? done,
-      target: q.target ?? done + available.length,
-      remaining_in_session: q.remaining_in_session ?? available.length,
-    }
-    await save({
-      ...st,
-      question: prompt,
-      reserve: st.reserve.filter((r) => r.question_id !== q.question_id),
-    })
-    view(prompt)
-  }
-  async function advance(intro?: number) {
-    if (busy) return
-    navigate('study')
-    if (!intro && current.current?.question?.ticket) {
-      view(current.current.question)
-      return
-    }
-    if (disconnected || !navigator.onLine) {
-      await useReserve()
-      return
-    }
-    wait(true)
+  async function act(action: Parameters<typeof move>[1]) {
+    if (pressing.current) return
+    pressing.current = true
     try {
-      const s = await post<Step>('practice/next', intro ? { ack_intro: intro } : {})
-      view(s)
-      if (s.kind === 'question') {
-        await save({
-          ...current.current!,
-          question: s,
-          home: { ...current.current!.home, ongoing: true, locked: true },
-        })
-        request<Prompt[]>('practice/reserve')
-          .then((rows) => {
-            const now = current.current
-            if (now?.question?.question_id === s.question_id) void save({ ...now, reserve: rows })
-          })
-          .catch(() => {})
-      } else if (s.kind === 'summary') {
-        await save({ ...current.current!, home: s.home, question: null })
-        void refresh()
-      }
-    } catch (e) {
-      if (offline(e)) {
-        lost(true)
-        await useReserve()
-      } else warn(message(e))
-    } finally {
-      wait(false)
-    }
-  }
-  async function chooseAdult(choice: Choice) {
-    const old = progress.current
-    if (!old || old.kind !== 'adult' || busy) return
-    const revealing = choice === 'know' || choice === 'dont_know'
-    wait(true)
-    warn('')
-    try {
-      const s = await post<Step>('practice/adult/' + (revealing ? 'reveal' : 'confirm'), {
-        question_id: old.question_id,
-        ...(revealing ? { choice } : { mistake: choice === 'mistake' }),
+      await change((old) => {
+        if (!old?.lesson) return
+        const next = move(old.lesson, action)
+        if (next === old.lesson) return
+        return { ...old, lesson: next }
       })
-      view(s)
-      lost(false)
-      if (s.kind === 'summary') {
-        await save({ ...current.current!, home: s.home, question: null })
-        void refresh()
-      }
-      window.scrollTo(0, 0)
-    } catch (e) {
-      if (offline(e)) {
-        lost(true)
-        warn('Выбор можно повторить. Он не засчитается дважды.')
-      } else {
-        view(null)
-        navigate('home')
-        void refresh()
-        warn(message(e))
-      }
-    } finally {
-      wait(false)
-    }
-  }
-  async function submit(payload: Answer) {
-    if (busy) return
-    wait(true)
-    warn('')
-    try {
-      const label = progress.current?.kind === 'question' ? progress.current.prompt : 'Вопрос'
-      const key = await enqueue({ path: 'practice/answer', body: payload, label })
-      const st = current.current!
-      await save({
-        ...st,
-        question: null,
-        home: { ...st.home, locked: false, ongoing: true },
-        reserve: st.reserve.filter((v) => v.question_id !== payload.question_id),
-      })
-      const results = await sync()
-      const result = results.find((v) => v.op.key === key)
-      const others = results.filter((v) => v !== result)
-      if (others.length) notify((r) => [...r, ...others])
-      await updateQueue()
-      if (result?.feedback) {
-        view(result.feedback)
-        lost(false)
-      } else if (result?.error) {
-        navigate('home')
-        view(null)
-        void refresh()
-        warn(result.error)
-      } else {
-        lost(true)
-        view(null)
-      }
+      if (current.current?.lesson?.phase === 'done') schedule(0)
+      else schedule()
       window.scrollTo(0, 0)
     } catch (e) {
       warn(message(e))
     } finally {
-      wait(false)
+      pressing.current = false
     }
   }
   async function addWords(items: Word[]) {
@@ -472,32 +419,71 @@ export default function Child({ session }: { session: Login }) {
     const result = results.find((v) => v.op.key === key)
     const others = results.filter((v) => v !== result)
     if (others.length) notify((r) => [...r, ...others])
-    if (!(await updateQueue())) void refresh()
+    await updateQueue()
+    void refresh()
     return result
   }
-  function start() {
-    if (step && step.kind !== 'summary') navigate('study')
-    else void advance()
+  async function start() {
+    if (busy) return
+    let p = current.current?.lesson
+    if (p?.phase === 'done' && p.receipt?.next) {
+      try {
+        await change((old) => {
+          const next = old?.lesson?.receipt?.next
+          if (!old || !next || old.lesson?.phase !== 'done') return
+          return {
+            ...old,
+            lesson: { ...next, device: session.device_id, dirty: false, since: Date.now() },
+          }
+        })
+      } catch (e) {
+        warn(message(e))
+        return
+      }
+      p = current.current?.lesson
+    }
+    if (!p || (p.phase === 'done' && !p.dirty)) {
+      wait(true)
+      navigate('home')
+      await refresh()
+      wait(false)
+      p = current.current?.lesson
+    }
+    if (!p || (p.phase === 'done' && !p.dirty)) {
+      if (current.current?.state.home.available) warn('Для загрузки нового подхода нужен интернет.')
+      return
+    }
+    if (p.phase === 'ready') await act('start')
+    if (current.current?.lesson && current.current.lesson.phase !== 'ready') navigate('study')
   }
   function leave() {
-    if (step?.kind === 'summary') view(null)
     navigate('home')
     void refresh()
   }
   function hint() {
-    if (!state?.question) return
-    view(state.question)
+    if (step?.kind !== 'question') return
     navigate('study')
-    void submit({ question_id: state.question.question_id, action: 'hint' })
+    void act({ question_id: step.question_id, action: 'hint' })
+  }
+  async function replaceStale() {
+    ask(false)
+    try {
+      await change((old) => old && { state: old.state })
+      setConflict('')
+      navigate('home')
+      await refresh()
+    } catch (e) {
+      warn(message(e))
+    }
   }
   if (!state)
     return (
       <div className="loading">
         <Brand />
         {disconnected || error ? (
-          <Empty title="Пока нет связи">
+          <Empty title="Не удалось загрузить занятие">
             <p>{error || 'Для первого запуска нужен интернет.'}</p>
-            <button className="primary" onClick={refresh}>
+            <button className="primary" onClick={() => void refresh()}>
               Попробовать ещё раз
             </button>
           </Empty>
@@ -506,7 +492,9 @@ export default function Child({ session }: { session: Login }) {
         )}
       </div>
     )
-  const locked = !!state.question || state.home.locked || !!queued
+  const locked = step?.kind === 'question' || step?.kind === 'adult' || (!lesson && state.home.locked)
+  const home = { ...state.home, ongoing: !!step && (step.kind !== 'summary' || !!lesson?.dirty) }
+  const unsent = queued + (lesson?.dirty ? 1 : 0)
   const nav = [
     { id: 'home', text: 'Главная', icon: House },
     { id: 'words', text: 'Мои слова', icon: BookOpen },
@@ -533,26 +521,62 @@ export default function Child({ session }: { session: Login }) {
             </button>
           ))}
         </nav>
-        <button className="icon" aria-label="Обновить" disabled={busy || synching} onClick={refresh}>
+        <button
+          className="icon"
+          aria-label="Обновить"
+          disabled={busy || synching}
+          onClick={() => void refresh()}
+        >
           {synching ? <Spinner /> : <RefreshCw />}
         </button>
       </header>
       <main className="child-main stack">
         {(disconnected || queued > 0) && (
           <div className="tip offline">
-            <WifiOff />
+            {disconnected ? <WifiOff /> : <CloudUpload />}
             <span className="grow">
-              Нет связи{queued ? ' · Ждут отправки ' + queued : '. Ответы сохраним здесь.'}
+              {!disconnected
+                ? 'Слова ждут отправки.'
+                : (navigator.onLine ? 'Сервер пока не ответил. ' : 'Без интернета. ') +
+                  (lesson && lesson.phase !== 'done'
+                    ? 'Подход доступен на устройстве.'
+                    : unsent
+                      ? 'Отправим сохранённое позже.'
+                      : 'Для нового подхода нужна сеть.')}
             </span>
-            <button onClick={refresh} disabled={synching}>
+            <button onClick={() => void refresh()} disabled={synching}>
               Повторить
             </button>
           </div>
         )}
         <Status text={error} />
+        {conflict && (
+          <div className="tip stack">
+            <span>{conflict}</span>
+            <button className="soft" onClick={() => ask(true)}>
+              Обновить задания
+            </button>
+          </div>
+        )}
+        {confirm && (
+          <Dialog title="Загрузить заново?" close={() => ask(false)}>
+            <div className="stack">
+              <p>
+                Задания изменились. Подтверждённый прогресс сохранится. Ответы, которые сервер не принял,
+                будут удалены с телефона.
+              </p>
+              <button className="danger" onClick={replaceStale}>
+                Загрузить заново
+              </button>
+              <button className="soft" onClick={() => ask(false)}>
+                Отмена
+              </button>
+            </div>
+          </Dialog>
+        )}
         {tab === 'home' && (
           <Today
-            home={state.home}
+            home={home}
             activity={disconnected ? null : activity}
             settings={() => {
               navigate('settings')
@@ -564,17 +588,14 @@ export default function Child({ session }: { session: Login }) {
             busy={busy}
           />
         )}
-        {tab === 'study' && (
+        {tab === 'study' && step && (
           <Study
             step={step}
-            choose={chooseAdult}
+            choose={act}
             back={leave}
-            submit={submit}
-            next={advance}
+            submit={act}
+            next={(id) => (step.kind === 'summary' ? void start() : void act(id ? 'intro' : 'next'))}
             busy={busy}
-            isOffline={disconnected}
-            tryAgain={refresh}
-            more={useReserve}
           />
         )}
         {tab === 'words' && (
@@ -593,8 +614,8 @@ export default function Child({ session }: { session: Login }) {
             setActivity={setActivity}
             state={state}
             offline={disconnected}
-            pending={queued}
-            refresh={refresh}
+            pending={unsent}
+            refresh={() => void refresh()}
           />
         )}
       </main>

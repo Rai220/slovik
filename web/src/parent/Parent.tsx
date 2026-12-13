@@ -22,7 +22,7 @@ import { Bird, Brand, Dialog, Empty, Spinner, Status } from '../shared'
 import type { Notice, Profile, Report, ReportWord } from '../types'
 import { Access, Avatar, ProfileDialog, type Family } from './Profiles'
 import Import, { type Plan } from './Import'
-import { dates, makeFilters, Progress, WordList, type FilterState, type Metric } from './Progress'
+import { makeFilters, Progress, WordList, type FilterState, type Metric } from './Progress'
 import { EditEntry, WordModal } from './Details'
 import './parent.css'
 
@@ -205,6 +205,7 @@ function ProfileCard({
 export default function Parent({ session }: { session: Login }) {
   const [family, setFamily] = useState<Family>()
   const [reports, setReports] = useState<Report[]>([])
+  const [reportView, setReportView] = useState<Tab>()
   const [tab, change] = useState<Tab>(linked ? 'progress' : 'home')
   const [selected, choose] = useState(Number(linked?.get('child')) || 0)
   const [filters, setFilters] = useState<FilterState>(() => {
@@ -266,7 +267,29 @@ export default function Parent({ session }: { session: Login }) {
       wait(true)
       warn('')
       try {
-        const info = await request<Family>('parent/state')
+        const f = tab === 'progress' ? filters : makeFilters(nowDate())
+        if (f.period === 'custom' && (!f.from || !f.to || f.from > f.to)) {
+          warn('Проверьте даты начала и конца')
+          setReports([])
+          return
+        }
+        const params = new URLSearchParams({
+          view: plan ? 'edit' : tab,
+          child_id: String(selected),
+          period: f.period,
+          ...(f.period === 'custom' ? { from: f.from, to: f.to } : {}),
+          include_archived: tab === 'library' ? 'true' : 'false',
+          source: f.source,
+          type: f.type,
+          set_name: f.set_name,
+        })
+        const {
+          family: info,
+          reports: newReports,
+          sets: newSets,
+        } = await request<{ family: Family; reports: Report[]; sets: string[] }>(
+          'parent/dashboard?' + params,
+        )
         if (!current()) return
         if (info.device_id !== session.device_id) {
           location.reload()
@@ -278,32 +301,18 @@ export default function Parent({ session }: { session: Login }) {
           choose(0)
           return
         }
-        const f = tab === 'progress' ? filters : makeFilters(info.today)
-        const range = dates(f, info.today)
-        if (!range.from || !range.to || range.from > range.to) {
-          warn('Проверьте даты начала и конца')
-          setReports([])
-          return
-        }
-        if (info.profiles.length && tab !== 'access' && !plan) {
-          const params = new URLSearchParams({
-            child_id: String(selected),
-            ...range,
-            include_archived: tab === 'library' ? 'true' : 'false',
-            source: f.source,
-            type: f.type,
-            set_name: f.set_name,
-          })
-          const r = await request<Report[]>('family?' + params)
-          if (!current()) return
-          setReports(r)
-          fill((old) =>
-            [...new Set([...old, ...r.flatMap((k) => k.words.flatMap((w) => w.sets))])].sort(),
-          )
-        } else if (!info.profiles.length) setReports([])
+        setReportView(plan ? undefined : tab)
+        setReports(newReports)
+        fill((old) => [...new Set([...old, ...newSets])].sort())
         time(new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }))
       } catch (e) {
-        if (current()) warn(message(e))
+        if (current()) {
+          if (selected && e instanceof Error && 'status' in e && e.status === 404) {
+            choose(0)
+            return
+          }
+          warn(message(e))
+        }
       } finally {
         if (current()) wait(false)
       }
@@ -332,7 +341,9 @@ export default function Parent({ session }: { session: Login }) {
   const profiles = family.profiles
   const profileById = (id: number) => profiles.find((p) => p.id === id)
   const visible = profiles.filter((c) => !selected || selected === c.id)
-  const displayed = reports.filter((r) => visible.some((p) => p.id === r.child_id))
+  const displayed = (reportView === tab ? reports : []).filter((r) =>
+    visible.some((p) => p.id === r.child_id),
+  )
   const open = (report: Report, word: ReportWord) => setWord({ report, word })
   const create = () => manage(null)
   const title = nav.find((v) => v.id === tab)?.title
@@ -391,7 +402,11 @@ export default function Parent({ session }: { session: Login }) {
           {plan ? (
             <Import plan={plan} profiles={profiles} close={() => load(undefined)} saved={refresh} />
           ) : tab === 'access' ? (
-            <Access family={family} refresh={refresh} />
+            family.access ? (
+              <Access family={family} refresh={refresh} />
+            ) : (
+              <Spinner />
+            )
           ) : (
             <>
               <div className="spread wrap page-heading">

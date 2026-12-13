@@ -31,9 +31,9 @@ export class Failure extends Error {
   }
 }
 let endpoint = ''
-export async function address() {
+export async function address(signal?: AbortSignal) {
   if (!endpoint) {
-    const r = await fetch('../config.json', { cache: 'no-cache', credentials: 'omit' })
+    const r = await fetch('../config.json', { cache: 'no-cache', credentials: 'omit', signal })
     if (!r.ok) throw Error('config')
     const url = new URL((await r.json()).api)
     if (
@@ -80,7 +80,36 @@ export async function logout() {
   }
   await clearSession()
 }
+type Segments = { _parts: string; count: number; data: string }
+
+// The default path is a single compressed JSON response. Reassemble the
+// occasional oversized response from the exact same authenticated snapshot.
+async function assemble({ _parts: key, count, data }: Segments) {
+  if (!Number.isInteger(count) || count < 1 || count > 256) throw new Failure(0, 'Ошибка загрузки')
+  const pieces = [data]
+  let next = 1
+  async function worker() {
+    while (next < count) {
+      const index = next++
+      pieces[index] = (await request<{ data: string }>('parts', { key, index })).data
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(count - 1, 3) }, worker))
+  const bytes = pieces.map((s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0)))
+  const stream = new Blob(bytes).stream().pipeThrough(new DecompressionStream('gzip'))
+  return await new Response(stream).json()
+}
+
 export async function request<T>(path: string, body?: unknown, key?: string): Promise<T> {
+  const safe = body === undefined || path === 'practice/pack' || path === 'parts'
+  try {
+    return await send<T>(path, body, key, safe ? 10000 : 20000)
+  } catch (e) {
+    if (!safe || !offline(e) || !navigator.onLine) throw e
+    return await send<T>(path, body, key)
+  }
+}
+async function send<T>(path: string, body?: unknown, key?: string, timeout = 20000): Promise<T> {
   const session = ['login', 'family-invites/check', 'family-invites/activate'].includes(path)
     ? undefined
     : await get<Login>('login')
@@ -89,13 +118,15 @@ export async function request<T>(path: string, body?: unknown, key?: string): Pr
     throw new Failure(409, 'В другой вкладке изменился профиль. Обновите приложение.')
   }
   const headers: Record<string, string> = {}
+  if (session && typeof DecompressionStream !== 'undefined' && path !== 'parts')
+    headers.Accept = 'application/json, application/vnd.slovik.parts+json'
   if (session) headers.Authorization = 'Bearer ' + session.token
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   if (key) headers['Idempotency-Key'] = key
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), path === 'login' ? 40000 : 20000)
+  const timer = setTimeout(() => controller.abort(), path === 'login' ? 40000 : timeout)
   try {
-    const url = await address()
+    const url = await address(controller.signal)
     const r = await fetch(url + '/' + path, {
       method: body === undefined ? 'GET' : 'POST',
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -109,13 +140,15 @@ export async function request<T>(path: string, body?: unknown, key?: string): Pr
     if (!r.ok || data === undefined) {
       if (r.status === 401 && session && (await get<Login>('login'))?.token === session.token)
         await clearSession()
-      if (r.status >= 500 || data === undefined) throw new Failure(0, 'Сервер временно недоступен')
+      if (r.status >= 500 || (r.status === 410 && path === 'parts') || data === undefined)
+        throw new Failure(0, 'Сервер временно недоступен')
       const message =
         typeof data?.detail === 'string'
           ? data.detail
           : (data?.errors?.[0]?.reason ?? 'Проверьте заполненные поля')
       throw new Failure(r.status, message, data)
     }
+    if (data?._parts && path !== 'parts') return (await assemble(data)) as T
     return data as T
   } catch (e) {
     if (e instanceof Failure) throw e

@@ -141,6 +141,19 @@ def test_full_tenant_separation(parent):
         assert len(inbox) == 1
         drafts.append(inbox[0]["id"])
     assert len(set(articles)) == len(set(kids)) == 2
+    for i, admin in enumerate(admins):
+        dashboard = admin.get("parent/dashboard?view=progress")
+        assert [r["child_id"] for r in dashboard["reports"]] == [kids[i]]
+        admin.get(f"parent/dashboard?child_id={kids[1 - i]}", 404)
+        pack = members[i].post("practice/pack")["pack"]
+        assert pack["steps"][0]["example"] == "Example " + str(i)
+        members[1 - i].post(
+            "practice/sync",
+            {"lesson_id": pack["lesson_id"], "packet": pack["packet"], "phase": "front", "events": []},
+            404,
+        )
+        keys[i][1].post("practice/pack", status=403)
+        keys[i][1].get("parent/dashboard", status=403)
     questions = [k.question() for k in members]
     for i in [0, 1]:
         j = 1 - i

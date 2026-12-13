@@ -91,6 +91,8 @@ try {
   await student.locator('.answer-box input').fill('day')
   await btn(student, 'Проверить').click()
   await student.locator('.feedback').waitFor()
+  await btn(student, 'Итоги').click()
+  await student.locator('.summary .summary-word small').first().waitFor()
   await btn(phone, 'Главная').click()
   await phone
     .locator('.activity-person')

@@ -165,7 +165,7 @@ export default function Settings({
           {offline && <WifiOff />}
           <span>
             {offline
-              ? 'Нет связи'
+              ? 'Синхронизация отложена'
               : 'Последняя синхронизация · ' +
                 new Date(state.home.server_time).toLocaleTimeString('ru-RU', {
                   hour: '2-digit',

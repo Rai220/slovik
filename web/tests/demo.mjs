@@ -22,17 +22,19 @@ try {
   for (let i = 0; i < 4; i++) {
     await child.locator('.study-card .word-view,.study-card .recall').first().waitFor()
     if (await child.locator('.recall').count()) break
+    const word = await child.locator('.word-view h2').innerText()
     await child.getByRole('button', { name: 'Попробовать' }).click()
-    await child.locator('.study-card button:disabled').first().waitFor({ state: 'hidden' })
+    await child.locator('.word-view h2').filter({ hasText: word }).waitFor({ state: 'hidden' })
   }
   await child.locator('.answer-box input').fill('demo')
   await page.locator('#network').click()
   await page.getByText('Включить сервер', { exact: true }).waitFor()
   await child.getByRole('button', { name: 'Проверить', exact: true }).click()
-  await child.getByText('Пока нет связи').waitFor()
+  await child.getByText('Разберём ответ').waitFor()
+  await child.getByRole('button', { name: 'Обновить', exact: true }).click()
+  await child.getByText(/Сервер пока не ответил/).waitFor()
   await page.locator('#network').click()
-  await child.locator('.feedback').waitFor()
-  await child.getByText('Понятно', { exact: true }).click()
+  await child.locator('.feedback small').filter({ hasText: 'Повтор' }).waitFor()
   await page.getByText('+1 день', { exact: true }).click()
   await page.locator('#state').filter({ hasText: '+1' }).waitFor()
   assert.deepEqual(bad, [])

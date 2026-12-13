@@ -128,9 +128,9 @@ try {
       await shot(kid, 'wrong-v3')
       assert.equal(await kid.locator('.feedback h2').innerText(), 'gone')
     }
-    await click(kid, 'Дальше')
+    await click(kid, i === 3 ? 'Итоги' : 'Дальше')
   }
-  await kid.locator('.summary').waitFor()
+  await kid.locator('.summary .summary-word small').first().waitFor()
   await shot(kid, 'summary')
   await click(kid, 'На главную')
   await click(kid, 'Добавить слово')

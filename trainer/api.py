@@ -1,4 +1,5 @@
 import secrets
+from datetime import timedelta
 from uuid import UUID
 
 from django.conf import settings
@@ -24,12 +25,13 @@ from .models import (
     Question,
     Subscription,
 )
-from .openapi import FamilyAPI
+from .openapi import CompactJSON, FamilyAPI
 from .security import once, principal, profiles, recipients, require, target
 
 api = FamilyAPI(
     title="Словик · Семейный тренажёр",
-    version="1.1.0",
+    version="1.2.0",
+    renderer=CompactJSON(),
     auth=security.Access(),
     docs_url=None,
     description="Используйте Authorization: Bearer. Для записи импорта передавайте Idempotency-Key. Доступ ограничен выданными профилями. Ошибки 400 — формат, 401 — вход, 403 — права, 404 — объект, 409 — конфликт, 422 — поля, 429 — лимит.",
@@ -53,7 +55,7 @@ def reject(errors):
 
 @api.get("/health", auth=None, tags=["Сервис"])
 def health(request):
-    return {"ok": True, "version": "1.1"}
+    return {"ok": True, "version": "1.2"}
 
 
 @api.post("/login", auth=None, tags=["Доступ"])
@@ -602,8 +604,13 @@ def activity_options(request, payload: schemas.ActivityOptions):
 @api.get("/practice/state", tags=["Занятия"])
 def child_state(request, with_activity: bool = False):
     """Optional family status is for display only. Exclude it from local offline storage."""
-    child = require(request, "child").child
-    question = Question.objects.filter(child=child, status="open").select_related("lesson").first()
+    return learner_state(require(request, "child").child, with_activity, legacy=True)
+
+
+def learner_state(child, with_activity, legacy=False):
+    question = None
+    if legacy and not child.adult:
+        question = Question.objects.filter(child=child, status="open").select_related("lesson").first()
     assignments = (
         child.assignments.filter(active=True)
         .select_related("entry")
@@ -615,7 +622,7 @@ def child_state(request, with_activity: bool = False):
         **({"activity": activity.today(child)} if with_activity else {}),
         "timezone": settings.TIME_ZONE,
         "question": practice.public_question(question) if question and not child.adult else None,
-        "reserve": practice.reserve(child),
+        "reserve": practice.reserve(child) if legacy else [],
         "words": [catalogue.score_info(a, False) for a in assignments],
     }
 
@@ -685,3 +692,65 @@ def adult_confirm(request, payload: schemas.ConfirmChoice):
     from .adult import confirm
 
     return confirm(require(request, "child").child, payload)
+
+
+@api.get("/parent/dashboard", tags=["Профили"])
+def dashboard(request, filters: Query[schemas.Dashboard]):
+    """One round trip per screen. Do not transport the full dictionary for the home counters."""
+    parent = require(request, "parent")
+    family = parent_state(request)
+    data = {"family": family, "reports": [], "sets": []}
+    if filters.view == "access":
+        family["access"] = {
+            **devices(request),
+            "keys": keys(request),
+            "invites": pending_invites(request) if parent.family.can_invite else [],
+        }
+        return data
+    if filters.view == "edit":
+        return data
+    if filters.period != "custom":
+        today = timezone.localdate()
+        filters.start = today - timedelta(days={"today": 0, "week": 6, "month": 29}[filters.period])
+        filters.end = today
+    elif not filters.start or not filters.end:
+        raise HttpError(422, "Укажите обе границы периода")
+    if filters.child_id and not any(c["id"] == filters.child_id for c in family["profiles"]):
+        raise HttpError(404, "Профиль недоступен")
+    summaries = family_report(request, filters)
+    data["sets"] = sorted(
+        {label for report in summaries for word in report["words"] for label in word["sets"]}
+    )
+    if filters.view == "home":
+        for report in summaries:
+            report.update(words=[], difficult=[], daily={})
+    data["reports"] = summaries
+    return data
+
+
+@api.post("/practice/pack", tags=["Занятия"])
+@transaction.atomic
+def practice_pack(request):
+    """План подхода и эталоны своего профиля. Загрузка не даёт баллов и не расходует лимит."""
+    from . import packets
+
+    child = require(request, "child").child
+    plan = packets.build(child)
+    return {**learner_state(child, with_activity=True), "pack": plan}
+
+
+@api.post("/practice/sync", tags=["Занятия"])
+@transaction.atomic
+def practice_sync(request, payload: schemas.PackSync):
+    """Проверить ответы одной транзакцией. Повтор той же пачки не меняет оценки."""
+    from . import packets
+
+    return packets.sync(require(request, "child").child, payload)
+
+
+@api.post("/parts", tags=["Сервис"])
+def response_part(request, payload: schemas.Part):
+    """Часть одного большого ответа. Нужна исходная сессия устройства."""
+    from .transfer import part
+
+    return part(require(request, "parent", "child"), payload.key, payload.index)

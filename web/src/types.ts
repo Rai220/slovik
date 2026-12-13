@@ -205,10 +205,10 @@ export interface Feedback extends Omit<Prompt, 'kind'> {
   kind: 'feedback'
   result: string
   correct: boolean
-  score: number
-  label: string
-  overall: number
-  due: string
+  score?: number
+  label?: string
+  overall?: number
+  due?: string
   answer: string
   answers: string[]
   example: string
@@ -218,7 +218,8 @@ export interface Feedback extends Omit<Prompt, 'kind'> {
 }
 export interface Summary extends Position {
   kind: 'summary'
-  words: { id: number; ru: string; ok: boolean; due: string }[]
+  pending?: boolean
+  words: { id: number; ru: string; ok: boolean; due?: string }[]
   recalled: number
   home: Home
 }

@@ -202,6 +202,8 @@ class Card(models.Model):
 
 
 class Lesson(models.Model):
+    # Only the server selects the card IDs, directions, order, versions and limits.
+    packet = models.JSONField(default=dict, db_default={})
     child = models.ForeignKey(Child, on_delete=models.PROTECT)
     started = models.DateTimeField(default=timezone.now)
     finished = models.DateTimeField(null=True)

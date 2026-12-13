@@ -177,3 +177,27 @@ class ActivateFamily(InspectFamilyInvite):
 
 class EmptyProfile(Body):
     name: str = Field(min_length=1, max_length=50)
+
+
+class Dashboard(Filters):
+    child_id: int = 0
+    view: Literal["home", "progress", "library", "access", "edit"] = "home"
+    period: Literal["today", "week", "month", "custom"] = "today"
+
+
+class PackEvent(Body):
+    action: Literal["intro", "answer", "hint", "dont_know", "know", "mistake"]
+    answer: str | None = Field(default=None, max_length=300)
+    seconds: int = Field(default=0, ge=0, le=policy.MAX_ACTIVE_SECONDS)
+
+
+class PackSync(Body):
+    lesson_id: int
+    packet: str = Field(min_length=1, max_length=64)
+    events: list[PackEvent] = Field(max_length=policy.MAX_LESSON * 2)
+    phase: Literal["front", "know", "unknown", "feedback", "done"]
+
+
+class Part(Body):
+    key: str = Field(pattern=r"^[a-f0-9]{32}$")
+    index: int = Field(ge=1, le=255)
