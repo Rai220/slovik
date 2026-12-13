@@ -1,14 +1,42 @@
-const VERSION = '4c218db457fc'
+const VERSION = 'b4618ac85d29'
 const ROLE = 'parent'
 const PROJECT = new URL('../', self.registration.scope).pathname
 const PREFIX = 'slovik-' + (PROJECT === '/slovik/' ? '' : PROJECT + ':') + ROLE + '-'
 const SHELL = new URL('./', self.registration.scope).href
-const FILES = ["/slovik/parent/","/slovik/config.json","/slovik/parent/manifest.webmanifest","/slovik/parent/icon-192.png","/slovik/parent/icon-180.png","/slovik/parent/icon-512.png","/slovik/parent/maskable.png","/slovik/assets/parent-ti1KrdLW.js","/slovik/assets/parent-s2IRiwbY.css","/slovik/assets/word-BQ8xsyr5.js","/slovik/assets/word-BKRQ96_z.css","/slovik/assets/mark-BQRW3EJx.svg","/slovik/assets/bird-BvHjp-OF.svg","/slovik/assets/nunito-cyrillic-wght-normal-CY6AOgYE.woff2","/slovik/assets/nunito-latin-wght-normal-BzFMHfZw.woff2"]
+const INTEGRITY = {"/slovik/parent/":"sha256-zKVYCxXUF3IsUeDYB5k7l1UJaVU4VD0SbNdR2Us2VA0=","/slovik/config.json":"sha256-hVDgBuvRwWCyeNQvADBliMpnbOaboma2sedYuxnGSBQ=","/slovik/parent/manifest.webmanifest":"sha256-cry/g3m1oBTW3YPth6qmKTPV+23QnKFnECY/1aCa2hg=","/slovik/parent/icon-192.png":"sha256-wTtUn1PCGp6K5fTKYdV0fBq5afDHo9+FYLrPzJYq6/o=","/slovik/parent/icon-180.png":"sha256-q+soVEKRX6YFwjPlUSd/9sS/eKpJOLyFF3zizdZK51A=","/slovik/parent/icon-512.png":"sha256-kgjJvDJCkuQMSAUz4yStY0LTkN5nj8fyFlmeO1wbdGI=","/slovik/parent/maskable.png":"sha256-jWFCnoQg3ZnHn4Br+OtPC1un9HbPN+nrnCgGYt/8w0I=","/slovik/assets/parent-UykN8V8k.js":"sha256-Sm3yeiPcdCgVaS15XjM2LL85i/nJUijzcU3SqgT0/Kc=","/slovik/assets/parent-s2IRiwbY.css":"sha256-xYHlE6OCiYoIB1itYkP6bnYzNAz23473ZDCCRbivQTE=","/slovik/assets/word-BQ8xsyr5.js":"sha256-3uVlQYJQic3EtPqaD+aVyNkmiHx0Tpm5Bl25eJSOzBI=","/slovik/assets/word-BKRQ96_z.css":"sha256-BlXAQ8evbAlIZau3Pz6K8OTHapOZNfHSY+0fIEsbJaQ=","/slovik/assets/mark-BQRW3EJx.svg":"sha256-wMU/oLqUZXLSUpfqk5Rzn6wNqeQVN2f7+lPjBAYlQPw=","/slovik/assets/bird-BvHjp-OF.svg":"sha256-J0BzDURJLEtY7RBOCao3TFN3/4sszo1gKGLCbQ0SI7Y=","/slovik/assets/nunito-cyrillic-wght-normal-CY6AOgYE.woff2":"sha256-Y7FOPvCWZ4VDi4lHOA37ytF4y9PGpe0hcmcsoNi4Oaw=","/slovik/assets/nunito-latin-wght-normal-BzFMHfZw.woff2":"sha256-ujREUeqyWyF6FlNjsZggSKXlgwoNrzZXeXOVWgTKx5M="}
+const FILES = Object.keys(INTEGRITY)
+
+// The site may change while the worker is installing. Only activate a complete
+// set of matching files. Keep successful downloads when another file times out.
+async function download(cache, path) {
+  if (await cache.match(path)) return
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const controller = new AbortController()
+    const limit = setTimeout(() => controller.abort(), 10000)
+    try {
+      const response = await fetch(path, {
+        cache: !attempt && path.includes('/assets/') ? 'force-cache' : 'reload',
+        credentials: 'omit',
+        integrity: INTEGRITY[path],
+        redirect: 'error',
+        signal: controller.signal,
+      })
+      if (!response.ok) throw Error('Resource unavailable')
+      await cache.put(path, response)
+      return
+    } catch (error) {
+      if (attempt === 2) throw error
+    } finally {
+      clearTimeout(limit)
+    }
+  }
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     (async () => {
       const cache = await caches.open(PREFIX + VERSION)
-      await cache.addAll(FILES.map((u) => new Request(u, { cache: 'reload' })))
+      await Promise.all(FILES.map((path) => download(cache, path)))
       await self.skipWaiting()
     })(),
   )
