@@ -1,11 +1,11 @@
-const VERSION = '466eb518b598'
+const VERSION = 'b8fe0c42a161'
 const ROLE = 'parent'
 const PROJECT = new URL('../', self.registration.scope).pathname
 const PREFIX = 'slovik-' + (PROJECT === '/slovik/' ? '' : PROJECT + ':') + ROLE + '-'
 const SHELL = new URL('./', self.registration.scope).href
 const HOME = new URL(SHELL).pathname
-const INTEGRITY = {"/slovik/parent/":"sha256-E4WPrn1jQoi8DW1Q1zNnqGJYm5eMGQ3ipDClhyMxUEY=","/slovik/config.json":"sha256-ggmAsgLM8SDp23YdY23mFNaYcNWEQKbJ5MMS1K/6YaU=","/slovik/parent/manifest.webmanifest":"sha256-cry/g3m1oBTW3YPth6qmKTPV+23QnKFnECY/1aCa2hg=","/slovik/parent/icon-192.png":"sha256-wTtUn1PCGp6K5fTKYdV0fBq5afDHo9+FYLrPzJYq6/o=","/slovik/parent/icon-180.png":"sha256-q+soVEKRX6YFwjPlUSd/9sS/eKpJOLyFF3zizdZK51A=","/slovik/parent/icon-512.png":"sha256-kgjJvDJCkuQMSAUz4yStY0LTkN5nj8fyFlmeO1wbdGI=","/slovik/parent/maskable.png":"sha256-jWFCnoQg3ZnHn4Br+OtPC1un9HbPN+nrnCgGYt/8w0I=","/slovik/assets/parent-CXsDhImK.js":"sha256-johGmdu5dCw6SzSlCr/WaB0owCDTuufqDRJxBvtyV+U=","/slovik/assets/parent-s2IRiwbY.css":"sha256-xYHlE6OCiYoIB1itYkP6bnYzNAz23473ZDCCRbivQTE=","/slovik/assets/word-CD0YBHEs.js":"sha256-nVKvJnk8vqnX41g3NFLGTkuBC10g9XSvUCWOCKIc5QY=","/slovik/assets/word-CA92NMaf.css":"sha256-fryq5riH4lTIz/oel5fJIVsTsc22oD4MXA5r3uf7ocI=","/slovik/assets/mark-BQRW3EJx.svg":"sha256-wMU/oLqUZXLSUpfqk5Rzn6wNqeQVN2f7+lPjBAYlQPw=","/slovik/assets/bird-BvHjp-OF.svg":"sha256-J0BzDURJLEtY7RBOCao3TFN3/4sszo1gKGLCbQ0SI7Y=","/slovik/assets/nunito-cyrillic-wght-normal-CY6AOgYE.woff2":"sha256-Y7FOPvCWZ4VDi4lHOA37ytF4y9PGpe0hcmcsoNi4Oaw=","/slovik/assets/nunito-latin-wght-normal-BzFMHfZw.woff2":"sha256-ujREUeqyWyF6FlNjsZggSKXlgwoNrzZXeXOVWgTKx5M="}
-const DOCUMENT = "<!doctype html>\n<html lang=\"ru\"><head><meta name=\"slovik-release\" content=\"466eb518b598\"><meta name=\"slovik-api\" content=\"https://slovik.containerapps.ru/api/v1\" data-channel=\"true\"><link rel=\"preconnect\" href=\"https://slovik.containerapps.ru\" crossorigin><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'self'; connect-src 'self' https://slovik.containerapps.ru wss://slovik.containerapps.ru; img-src 'self' data:; font-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; worker-src 'self'\">\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content\">\n<meta name=\"theme-color\" content=\"#f8f9ff\">\n<meta name=\"apple-mobile-web-app-capable\" content=\"yes\">\n<meta name=\"apple-mobile-web-app-title\" content=\"Словик · Родитель\">\n<meta name=\"apple-mobile-web-app-status-bar-style\" content=\"default\">\n<meta name=\"referrer\" content=\"no-referrer\">\n<meta name=\"robots\" content=\"noindex, nofollow\">\n<link rel=\"manifest\" href=\"./manifest.webmanifest\">\n<link rel=\"apple-touch-icon\" href=\"./icon-180.png\">\n<link rel=\"icon\" type=\"image/png\" href=\"./icon-192.png\">\n<title>Словик · Родитель</title>\n  <script type=\"module\" crossorigin src=\"/slovik/assets/parent-CXsDhImK.js\"></script>\n  <link rel=\"modulepreload\" crossorigin href=\"/slovik/assets/word-CD0YBHEs.js\">\n  <link rel=\"stylesheet\" crossorigin href=\"/slovik/assets/word-CA92NMaf.css\">\n  <link rel=\"stylesheet\" crossorigin href=\"/slovik/assets/parent-s2IRiwbY.css\">\n</head>\n<body><div id=\"root\"><noscript>Включите JavaScript, чтобы открыть приложение.</noscript></div></body>\n</html>"
+const INTEGRITY = {"/slovik/parent/":"sha256-9Zkm8t4pURHSVJ87fXGnGMb0P9O2xAoHBvDBmK7u1Cg=","/slovik/config.json":"sha256-ggmAsgLM8SDp23YdY23mFNaYcNWEQKbJ5MMS1K/6YaU=","/slovik/parent/manifest.webmanifest":"sha256-cry/g3m1oBTW3YPth6qmKTPV+23QnKFnECY/1aCa2hg=","/slovik/parent/icon-192.png":"sha256-wTtUn1PCGp6K5fTKYdV0fBq5afDHo9+FYLrPzJYq6/o=","/slovik/parent/icon-180.png":"sha256-q+soVEKRX6YFwjPlUSd/9sS/eKpJOLyFF3zizdZK51A=","/slovik/parent/icon-512.png":"sha256-kgjJvDJCkuQMSAUz4yStY0LTkN5nj8fyFlmeO1wbdGI=","/slovik/parent/maskable.png":"sha256-jWFCnoQg3ZnHn4Br+OtPC1un9HbPN+nrnCgGYt/8w0I=","/slovik/assets/parent-DnyK6eEC.js":"sha256-zNbCdRaa83tad8pvaDymUtx3FLeJ/OG0Q6SQ3h5entg=","/slovik/assets/parent-s2IRiwbY.css":"sha256-xYHlE6OCiYoIB1itYkP6bnYzNAz23473ZDCCRbivQTE=","/slovik/assets/word-jOYuGWam.js":"sha256-gZSvBsfI3WIieGZBJ5QznlK3gNZLndBE2Db8tvniJ5c=","/slovik/assets/word-CA92NMaf.css":"sha256-fryq5riH4lTIz/oel5fJIVsTsc22oD4MXA5r3uf7ocI=","/slovik/assets/mark-BQRW3EJx.svg":"sha256-wMU/oLqUZXLSUpfqk5Rzn6wNqeQVN2f7+lPjBAYlQPw=","/slovik/assets/bird-BvHjp-OF.svg":"sha256-J0BzDURJLEtY7RBOCao3TFN3/4sszo1gKGLCbQ0SI7Y=","/slovik/assets/nunito-cyrillic-wght-normal-CY6AOgYE.woff2":"sha256-Y7FOPvCWZ4VDi4lHOA37ytF4y9PGpe0hcmcsoNi4Oaw=","/slovik/assets/nunito-latin-wght-normal-BzFMHfZw.woff2":"sha256-ujREUeqyWyF6FlNjsZggSKXlgwoNrzZXeXOVWgTKx5M="}
+const DOCUMENT = "<!doctype html>\n<html lang=\"ru\"><head><meta name=\"slovik-release\" content=\"b8fe0c42a161\"><meta name=\"slovik-api\" content=\"https://slovik.containerapps.ru/api/v1\" data-channel=\"true\"><link rel=\"preconnect\" href=\"https://slovik.containerapps.ru\" crossorigin><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'self'; connect-src 'self' https://slovik.containerapps.ru wss://slovik.containerapps.ru; img-src 'self' data:; font-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; worker-src 'self'\">\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content\">\n<meta name=\"theme-color\" content=\"#f8f9ff\">\n<meta name=\"apple-mobile-web-app-capable\" content=\"yes\">\n<meta name=\"apple-mobile-web-app-title\" content=\"Словик · Родитель\">\n<meta name=\"apple-mobile-web-app-status-bar-style\" content=\"default\">\n<meta name=\"referrer\" content=\"no-referrer\">\n<meta name=\"robots\" content=\"noindex, nofollow\">\n<link rel=\"manifest\" href=\"./manifest.webmanifest\">\n<link rel=\"apple-touch-icon\" href=\"./icon-180.png\">\n<link rel=\"icon\" type=\"image/png\" href=\"./icon-192.png\">\n<title>Словик · Родитель</title>\n  <script type=\"module\" crossorigin src=\"/slovik/assets/parent-DnyK6eEC.js\"></script>\n  <link rel=\"modulepreload\" crossorigin href=\"/slovik/assets/word-jOYuGWam.js\">\n  <link rel=\"stylesheet\" crossorigin href=\"/slovik/assets/word-CA92NMaf.css\">\n  <link rel=\"stylesheet\" crossorigin href=\"/slovik/assets/parent-s2IRiwbY.css\">\n</head>\n<body><div id=\"root\"><noscript>Включите JavaScript, чтобы открыть приложение.</noscript></div></body>\n</html>"
 const CONFIG = {"api":"https://slovik.containerapps.ru/api/v1","channel":true}
 const FILES = Object.keys(INTEGRITY)
 const CURRENT = PREFIX + VERSION
@@ -91,19 +91,12 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
       const keys = await previousKeys()
-      let migrated = false
+      let legacy = false
       for (const key of keys) {
         try {
           const old = await caches.open(key)
-          const settings = await old.match(PROJECT + 'config.json')
           const page = await old.match(HOME)
-          if (
-            settings &&
-            page &&
-            (await settings.json()).api !== CONFIG.api &&
-            !(await page.text()).includes('name="slovik-release"')
-          )
-            migrated = true
+          if (page && !(await page.text()).includes('name="slovik-release"')) legacy = true
         } catch {
           /* A partial installation never owns the current cache. */
         }
@@ -114,9 +107,9 @@ self.addEventListener('activate', (event) => {
         const url = new URL(client.url)
         if (url.origin !== new URL(SHELL).origin || ![HOME, HOME + 'index.html'].includes(url.pathname))
           continue
-        if (migrated && !url.hash.startsWith('#join=') && typeof client.navigate === 'function') {
-          // Clients predating the release listener keep the retired API in memory
-          // and in the document CSP. Navigate once only on endpoint migration.
+        if (legacy && !url.hash.startsWith('#join=') && typeof client.navigate === 'function') {
+          // Old pages have no update listener. They retain both the old UI and
+          // their original API in memory, even after clients.claim().
           // Awaiting this navigation would block the activating worker's own fetch.
           client.navigate(client.url).catch(() => {})
         } else {
