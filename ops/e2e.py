@@ -128,6 +128,7 @@ def main():
                 "channel",
                 "extra",
                 "today",
+                "updates",
             ]:
                 cmd(["node", f"tests/{name}.mjs"], env, ROOT / "web")
 

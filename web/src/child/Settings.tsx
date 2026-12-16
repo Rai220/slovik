@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Bell, BellOff, LogOut, RefreshCw, WifiOff } from 'lucide-react'
 import { deviceLabel, logout, message, post, request } from '../api'
 import { Dialog, InfoInstall, Spinner, Status } from '../shared'
+import { UpdateButton } from '../updates'
 import { FamilySettings, TestPush, type Activity } from './FamilyActivity'
 import type { OfflineState } from './outbox'
 
@@ -186,6 +187,7 @@ export default function Settings({
           <small>Перед выходом нужно подключиться к сети и отправить ответы.</small>
         )}
       </section>
+      <UpdateButton />
       {confirm && (
         <Dialog title="Выйти из профиля?" close={() => ask(false)}>
           <div className="stack">

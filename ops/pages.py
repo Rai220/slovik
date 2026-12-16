@@ -34,6 +34,7 @@ def assets(cfg):
             role + "/" + f
             for f in [
                 "index.html",
+                "update.html",
                 "sw.js",
                 "manifest.webmanifest",
                 "icon-180.png",
@@ -83,6 +84,10 @@ def assets(cfg):
     for role in ("parent", "child"):
         worker = paths[f"{role}/sw.js"].read_text()
         html = paths[f"{role}/index.html"].read_text()
+        if paths[f"{role}/update.html"].read_text() != html or (
+            f'name="slovik-api" content="{cfg.api}"' not in html
+        ):
+            raise ValueError("Recovery page and application must use the same release and API")
         if f'"{cfg.base_path}{role}/"' not in worker or f'src="{cfg.base_path}assets/' not in html:
             raise ValueError("Wrong Pages path. Run make build.")
     return paths

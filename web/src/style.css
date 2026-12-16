@@ -1034,3 +1034,39 @@ html {
     margin: 16px;
   }
 }
+.update-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0 0.6rem;
+  color: var(--muted);
+  padding-block: 0.4rem;
+}
+.update-box button {
+  font-size: 0.875rem;
+  padding-inline: 0.45rem;
+  color: var(--blue);
+}
+.update-box small[role='status'] {
+  text-align: center;
+  flex-basis: 100%;
+}
+.update-ready {
+  position: fixed;
+  z-index: 50;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(5.5rem + env(safe-area-inset-bottom));
+  width: min(94vw, 26rem);
+  border: 1px solid var(--line);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  background: white;
+  font-weight: 700;
+  border-radius: 1rem;
+  box-shadow: 0 4px 20px #20254418;
+}

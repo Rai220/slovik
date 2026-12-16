@@ -70,13 +70,36 @@ for (const role of ['child', 'parent']) {
     )
     integrity[file] = 'sha256-' + createHash('sha256').update(bytes).digest('base64')
   }
-  const hash = createHash('sha256').update(sw).update(JSON.stringify(integrity))
+  // Pin the API and the CSP to the same document even during a rolling Pages update.
+  const version = createHash('sha256')
+    .update(sw)
+    .update(JSON.stringify(integrity))
+    .update('shell-v2')
+    .digest('hex')
+    .slice(0, 12)
+  const page = html.replace(
+    '<head>',
+    '<head><meta name="slovik-release" content="' +
+      version +
+      '"><meta name="slovik-api" content="' +
+      api +
+      '" data-channel="' +
+      channel +
+      '">',
+  )
+  const shell = base + role + '/'
+  integrity[shell] = 'sha256-' + createHash('sha256').update(page).digest('base64')
+  // This alternate path is intentionally outside all legacy precache manifests.
+  await fs.writeFile(dir + '/index.html', page)
+  await fs.writeFile(dir + '/update.html', page)
   await fs.writeFile(
     dir + '/sw.js',
     sw
       .replace('ROLE_HERE', role)
-      .replace('VERSION_HERE', hash.digest('hex').slice(0, 12))
-      .replace('INTEGRITY_HERE', JSON.stringify(integrity)),
+      .replace('VERSION_HERE', version)
+      .replace('INTEGRITY_HERE', () => JSON.stringify(integrity))
+      .replace('DOCUMENT_HERE', () => JSON.stringify(page))
+      .replace('CONFIG_HERE', () => JSON.stringify({ api, channel })),
   )
 }
 await fs.rm(out + '/.vite', { recursive: true })

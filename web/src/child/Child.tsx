@@ -25,6 +25,7 @@ import {
   wordsText,
   type Login,
 } from '../api'
+import { checkUpdate, UpdateButton } from '../updates'
 import { Bird, Brand, Dialog, Empty, Spinner, Status } from '../shared'
 import type { Home, Word } from '../types'
 import { enqueue, pending, sync, type OfflineState, type Result } from './outbox'
@@ -518,6 +519,7 @@ export default function Child({ session }: { session: Login }) {
     window.addEventListener('offline', unavailable)
     document.addEventListener('visibilitychange', update)
     const onWorkerMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'slovik-release') return
       if (event.data?.type === 'show-family') navigate('settings')
       update()
     }
@@ -668,6 +670,7 @@ export default function Child({ session }: { session: Login }) {
             <button className="primary" onClick={() => void refresh()}>
               Попробовать ещё раз
             </button>
+            <UpdateButton />
           </Empty>
         ) : (
           <Spinner />
@@ -716,7 +719,10 @@ export default function Child({ session }: { session: Login }) {
           className="icon"
           aria-label="Обновить"
           disabled={busy || synching}
-          onClick={() => void refresh()}
+          onClick={() => {
+            void refresh()
+            void checkUpdate()
+          }}
         >
           {synching ? <Spinner /> : <RefreshCw />}
         </button>

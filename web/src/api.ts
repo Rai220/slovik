@@ -1,6 +1,6 @@
 import { openDB } from 'idb'
 import { retryAddress, replayable, reconnect } from './reconnect'
-export const role: 'parent' | 'child' = /\/parent\/(?:index\.html)?$/.test(location.pathname)
+export const role: 'parent' | 'child' = /\/parent\/(?:(?:index|update)\.html)?$/.test(location.pathname)
   ? 'parent'
   : 'child'
 // Preserve existing sign-ins on the original path. Other forks on the same Pages
@@ -35,9 +35,16 @@ let endpoint = ''
 let retryURL = ''
 export async function address(signal?: AbortSignal) {
   if (!endpoint) {
-    const r = await fetch('../config.json', { cache: 'no-cache', credentials: 'omit', signal })
-    if (!r.ok) throw Error('config')
-    const config = await r.json()
+    // A previous service worker can still be serving an outdated config.json.
+    // The production document always identifies the API allowed by its own CSP.
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="slovik-api"]')
+    let config
+    if (meta) config = { api: meta.content, channel: meta.dataset.channel === 'true' }
+    else {
+      const r = await fetch('../config.json', { cache: 'no-cache', credentials: 'omit', signal })
+      if (!r.ok) throw Error('config')
+      config = await r.json()
+    }
     const url = new URL(config.api)
     if (
       url.protocol !== 'https:' &&
@@ -270,8 +277,4 @@ export function deviceLabel() {
           : /Windows/.test(u)
             ? 'Windows'
             : 'Браузер'
-}
-export function initWorker() {
-  if ('serviceWorker' in navigator && import.meta.env.PROD)
-    navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' }).catch(() => {})
 }

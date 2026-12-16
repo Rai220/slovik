@@ -21,7 +21,6 @@ import {
   database,
   deviceLabel,
   get,
-  initWorker,
   message,
   post,
   put,
@@ -29,6 +28,7 @@ import {
   role,
   type Login,
 } from './api'
+import { UpdateButton } from './updates'
 import mark from './mark.svg'
 import bird from './bird.svg'
 import './style.css'
@@ -455,6 +455,7 @@ function SignIn({ onLogin, initialInvite }: { onLogin: (l: Login) => void; initi
             {child && <small className="center">Код без срока действия · Для одного входа</small>}
           </form>
           {!standalone && <InfoInstall />}
+          <UpdateButton />
         </div>
       </section>
     </main>
@@ -465,7 +466,6 @@ export function Gate({ children }: { children: (l: Login) => ReactNode }) {
   const [invite, showInvite] = useState(invitationOnOpen)
   const [error, warn] = useState(false)
   useEffect(() => {
-    initWorker()
     invitationOnOpen = ''
     const receiveInvite = () => {
       const code = takeInvitation()

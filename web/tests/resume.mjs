@@ -208,10 +208,12 @@ async function install(failures) {
     AbortController,
     setTimeout,
     clearTimeout,
-    caches: { open: async () => cache },
+    Response,
+    caches: { open: async () => cache, keys: async () => [] },
     fetch: async (url, init) => {
       assert.match(init.integrity, /^sha256-[A-Za-z0-9+/]{43}=$/)
       assert.ok(!url.includes('/api/'))
+      url = url.split('?')[0]
       target ??= url
       const n = (attempts.get(url) || 0) + 1
       attempts.set(url, n)

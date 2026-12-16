@@ -18,6 +18,7 @@ import {
   UserRoundPlus,
 } from 'lucide-react'
 import { dateTime, message, nowDate, post, request, setZone, type Login } from '../api'
+import { checkUpdate, UpdateButton } from '../updates'
 import { Bird, Brand, Dialog, Empty, Spinner, Status } from '../shared'
 import type { Notice, Profile, Report, ReportWord } from '../types'
 import { Access, Avatar, ProfileDialog, type Family } from './Profiles'
@@ -246,6 +247,7 @@ export default function Parent({ session }: { session: Login }) {
   const [activeMode, setMode] = useState<'active' | 'personal' | 'archive' | 'assigned'>('active')
   const [stamp, time] = useState('')
   const generation = useRef(0)
+  const reading = useRef(false)
   // This cache is scoped to the mounted, signed-in application. Never persist
   // family reports in the learner's IndexedDB or in the service worker.
   const recent = useRef(new Map<string, { value: Dashboard; at: number; rev: number }>())
@@ -270,7 +272,8 @@ export default function Parent({ session }: { session: Login }) {
   }
   useEffect(() => {
     const updateWhenVisible = () => {
-      if (document.visibilityState === 'visible') refresh()
+      // An interval must not invalidate an outstanding cold start or its retry.
+      if (document.visibilityState === 'visible' && !reading.current) refresh()
     }
     const timer = setInterval(updateWhenVisible, 30000)
     window.addEventListener('online', updateWhenVisible)
@@ -285,6 +288,7 @@ export default function Parent({ session }: { session: Login }) {
     const run = ++generation.current
     const current = () => generation.current === run
     async function data() {
+      reading.current = true
       wait(true)
       warn('')
       try {
@@ -363,11 +367,15 @@ export default function Parent({ session }: { session: Login }) {
           warn(message(e))
         }
       } finally {
-        if (current()) wait(false)
+        if (current()) {
+          reading.current = false
+          wait(false)
+        }
       }
     }
     void data()
     return () => {
+      reading.current = false
       generation.current++
     }
   }, [rev, filters, selected, tab, plan])
@@ -381,6 +389,7 @@ export default function Parent({ session }: { session: Login }) {
             <button className="primary" onClick={refresh}>
               Повторить
             </button>
+            <UpdateButton />
           </>
         ) : (
           <Spinner />
@@ -426,7 +435,15 @@ export default function Parent({ session }: { session: Login }) {
           <Brand />
           <div className="sync-time">{busy ? 'Обновляем…' : stamp ? 'Обновлено в ' + stamp : ''}</div>
           <div className="row">
-            <button aria-label="Обновить" className="icon" disabled={busy} onClick={refresh}>
+            <button
+              aria-label="Обновить"
+              className="icon"
+              disabled={busy}
+              onClick={() => {
+                refresh()
+                void checkUpdate()
+              }}
+            >
               {busy ? <Spinner /> : <RefreshCw />}
             </button>
             <button
@@ -452,7 +469,10 @@ export default function Parent({ session }: { session: Login }) {
             <Import plan={plan} profiles={profiles} close={() => load(undefined)} saved={refresh} />
           ) : tab === 'access' ? (
             family.access ? (
-              <Access family={family} refresh={refresh} />
+              <>
+                <Access family={family} refresh={refresh} />
+                <UpdateButton />
+              </>
             ) : (
               <Spinner />
             )

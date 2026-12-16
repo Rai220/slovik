@@ -3,18 +3,54 @@ const ROLE = 'ROLE_HERE'
 const PROJECT = new URL('../', self.registration.scope).pathname
 const PREFIX = 'slovik-' + (PROJECT === '/slovik/' ? '' : PROJECT + ':') + ROLE + '-'
 const SHELL = new URL('./', self.registration.scope).href
+const HOME = new URL(SHELL).pathname
 const INTEGRITY = INTEGRITY_HERE
+const DOCUMENT = DOCUMENT_HERE
+const CONFIG = CONFIG_HERE
 const FILES = Object.keys(INTEGRITY)
+const CURRENT = PREFIX + VERSION
 
-// The site may change while the worker is installing. Only activate a complete
-// set of matching files. Keep successful downloads when another file times out.
-async function download(cache, path) {
-  if (await cache.match(path)) return
+// Persistent URLs (icons in particular) can change between builds. Only reuse
+// bytes from this project's own caches after verifying the new SHA-256.
+async function reuse(cache, path, previous) {
+  for (const old of previous) {
+    try {
+      const match = await old.match(path)
+      if (!match?.ok) continue
+      const hash = await crypto.subtle.digest('SHA-256', await match.clone().arrayBuffer())
+      const digest = btoa(String.fromCharCode(...new Uint8Array(hash)))
+      if ('sha256-' + digest !== INTEGRITY[path]) continue
+      await cache.put(path, match)
+      return true
+    } catch {
+      // An evicted or unreadable cache entry is a normal network miss.
+    }
+  }
+  return false
+}
+
+async function download(cache, path, previous) {
+  // Avoid a second round trip for mutable URLs: the document, configuration
+  // and integrity map were published as a single service worker script.
+  if (path === HOME || path === PROJECT + 'config.json') {
+    const html = path === HOME
+    return cache.put(
+      path,
+      new Response(html ? DOCUMENT : JSON.stringify(CONFIG), {
+        headers: {
+          'Content-Type': (html ? 'text/html' : 'application/json') + '; charset=utf-8',
+          'Cache-Control': 'no-store',
+        },
+      }),
+    )
+  }
+  if (await reuse(cache, path, [cache, ...previous])) return
   for (let attempt = 0; attempt < 3; attempt++) {
     const controller = new AbortController()
-    const limit = setTimeout(() => controller.abort(), 10000)
+    const limit = setTimeout(() => controller.abort(), 12000)
     try {
-      const response = await fetch(path, {
+      const url = attempt ? path + '?release=' + VERSION + '-' + attempt : path
+      const response = await fetch(url, {
         cache: !attempt && path.includes('/assets/') ? 'force-cache' : 'reload',
         credentials: 'omit',
         integrity: INTEGRITY[path],
@@ -32,24 +68,62 @@ async function download(cache, path) {
   }
 }
 
+async function previousKeys() {
+  return (await caches.keys()).filter((name) => name.startsWith(PREFIX) && name !== CURRENT)
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     (async () => {
-      const cache = await caches.open(PREFIX + VERSION)
-      await Promise.all(FILES.map((path) => download(cache, path)))
+      const cache = await caches.open(CURRENT)
+      const previous = await Promise.all((await previousKeys()).map((key) => caches.open(key)))
+      const todo = [...FILES]
+      async function load() {
+        while (todo.length) await download(cache, todo.shift(), previous)
+      }
+      await Promise.all(Array.from({ length: 4 }, load))
       await self.skipWaiting()
     })(),
   )
 })
+
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
-      for (const key of await caches.keys()) {
-        if (key.startsWith(PREFIX) && key !== PREFIX + VERSION) await caches.delete(key)
+      const keys = await previousKeys()
+      let legacy = false
+      for (const key of keys) {
+        try {
+          const old = await caches.open(key)
+          const page = await old.match(HOME)
+          if (page && !(await page.text()).includes('name="slovik-release"')) legacy = true
+        } catch {
+          /* A partial installation never owns the current cache. */
+        }
       }
       await self.clients.claim()
+      const windows = await self.clients.matchAll({ type: 'window' })
+      for (const client of windows) {
+        const url = new URL(client.url)
+        if (url.origin !== new URL(SHELL).origin || ![HOME, HOME + 'index.html'].includes(url.pathname))
+          continue
+        if (legacy && !url.hash.startsWith('#join=') && typeof client.navigate === 'function') {
+          // Old pages have no update listener. They retain both the old UI and
+          // their original API in memory, even after clients.claim().
+          // Awaiting this navigation would block the activating worker's own fetch.
+          client.navigate(client.url).catch(() => {})
+        } else {
+          client.postMessage({ type: 'slovik-release', version: VERSION })
+        }
+      }
+      for (const key of keys) await caches.delete(key)
     })(),
   )
+})
+self.addEventListener('message', (event) => {
+  if (event.data?.type === 'slovik-version') {
+    event.ports[0]?.postMessage({ type: 'slovik-release', version: VERSION })
+  }
 })
 self.addEventListener('fetch', (event) => {
   const req = event.request
