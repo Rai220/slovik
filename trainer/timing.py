@@ -3,11 +3,11 @@
 WINDOW_MINUTES = 10
 
 
-def is_due(time_text, now):
+def is_due(time_text, now, window=WINDOW_MINUTES):
     if not time_text:
         return False
     hh, mm = map(int, time_text.split(":"))
-    return 0 <= now.hour * 60 + now.minute - (hh * 60 + mm) < WINDOW_MINUTES
+    return 0 <= now.hour * 60 + now.minute - (hh * 60 + mm) < window
 
 
 def should_tick(schedule, now):

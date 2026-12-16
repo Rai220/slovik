@@ -87,7 +87,7 @@ def test_configure_auto_fork_and_workspace(tmp_path, site, monkeypatch):
 
     monkeypatch.setattr(configure, "gh_info", fake_gh)
     monkeypatch.setattr(configure, "modal_identity", lambda *a: ("personal", "learning", "main", ""))
-    monkeypatch.setattr(sys, "argv", ["configure"])
+    monkeypatch.setattr(sys, "argv", ["configure", "--provider", "modal"])
     configure.main()
     assert Deployment.read() == site
 

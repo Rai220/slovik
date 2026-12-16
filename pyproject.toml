@@ -11,9 +11,14 @@ dependencies = [
   "cryptography>=45",
   "python-dotenv>=1.1",
   "a2wsgi>=1.10,<2",
+  "uvicorn>=0.35,<1",
+  "websockets>=15,<18",
 ]
 [dependency-groups]
 deploy = [
+    "boto3>=1.36,<2",
+]
+legacy = [
     "modal>=1.2,<2",
 ]
 dev = [
@@ -23,8 +28,6 @@ dev = [
     "ruff",
     "time-machine",
     "httpx",
-    "uvicorn>=0.35,<1",
-    "websockets>=15,<18",
 ]
 [tool.pytest.ini_options]
 DJANGO_SETTINGS_MODULE = "trainer.settings"

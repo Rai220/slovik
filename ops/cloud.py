@@ -12,14 +12,22 @@ from .configure import CONFIG, MODAL, ROOT, Deployment, run
 
 
 def check_api(cfg):
-    # Do not send a parent key to a guessed host or an unrelated Modal workspace.
-    import modal
+    # Do not send a parent key before verifying the platform account and URL.
+    if cfg.provider == "cloudru":
+        from .evolution import Control
 
-    deployed = modal.Function.from_name(cfg.name, "api", environment_name=cfg.environment).get_web_url()
-    if not deployed or deployed.rstrip("/") + "/api/v1" != cfg.api:
-        raise SystemExit(
-            f"Адрес функции отличается от конфигурации. Modal сообщает {deployed}. Проверьте SLOVIK_HOST в .env.deploy и повторите make deploy."
-        )
+        client = Control(cfg.name)
+        service = client.service()
+        if client.validate(service, cfg) != cfg.host or service["status"] != "running":
+            raise SystemExit("Не подтверждены ревизия и адрес Cloud.ru")
+    else:
+        import modal
+
+        deployed = modal.Function.from_name(
+            cfg.name, "api", environment_name=cfg.environment
+        ).get_web_url()
+        if not deployed or deployed.rstrip("/") + "/api/v1" != cfg.api:
+            raise SystemExit("Адрес развёртывания не подтверждён. Проверьте SLOVIK_HOST.")
     response = requests.get(
         cfg.api + "/health", headers={"Origin": cfg.origin}, timeout=65, allow_redirects=False
     )
@@ -62,7 +70,8 @@ def ready(cfg):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "action", choices=["init", "resume", "deploy", "verify", "health", "backup", "build", "live"]
+        "action",
+        choices=["init", "resume", "deploy", "verify", "health", "backup", "build", "live", "clock"],
     )
     args = parser.parse_args()
     if args.action == "build":
@@ -70,6 +79,27 @@ def main():
         return
     os.umask(0o077)
     cfg = Deployment.read()
+    if args.action == "clock":
+        if cfg.provider != "cloudru":
+            raise SystemExit("Для GitHub Actions требуется проверенный сервер Cloud.ru")
+        from .evolution import install_clock
+
+        install_clock(cfg)
+        return
+    if cfg.provider == "cloudru":
+        from .evolution import manage
+
+        if args.action in {"init", "resume", "backup", "deploy"}:
+            manage(cfg, args.action)
+            if args.action == "deploy":
+                check_api(cfg)
+            return
+        check_api(cfg)
+        if args.action == "health":
+            subprocess.run([sys.executable, "-m", "ops.health"], cwd=ROOT, env=cfg.env(), check=True)
+        elif args.action == "live":
+            subprocess.run(["node", "tests/live.mjs"], cwd=ROOT / "web", env=cfg.env(), check=True)
+        return
     if args.action in {"init", "resume"}:
         cfg.check_identity()
         live = json.loads(run([MODAL, "app", "list", "--json"], env=cfg.env()))

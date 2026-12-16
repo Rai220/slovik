@@ -18,7 +18,7 @@ from pywebpush import WebPushException, webpush
 from . import activity
 from .models import ActivityWatch, Delivery, Device, Subscription
 from .practice import queue
-from .timing import is_due
+from .timing import WINDOW_MINUTES, is_due
 
 # Do not let a device turn the scheduler into a proxy to arbitrary hosts.
 HOSTS = {
@@ -205,7 +205,7 @@ def test_device(device):
     return {"status": "sent", **details}
 
 
-def claim(subscription, kind, day, learner_id=None):
+def claim(subscription, kind, day, learner_id=None, *, window=WINDOW_MINUTES):
     """Use a durable, per-device claim before making a non-idempotent external call."""
     with transaction.atomic():
         device = subscription.device
@@ -233,7 +233,7 @@ def claim(subscription, kind, day, learner_id=None):
             state = activity.today(device.child)
             if (
                 not state
-                or not is_due(state["missing_at"], timezone.localtime())
+                or not is_due(state["missing_at"], timezone.localtime(), window)
                 or all(row["first_at"] for row in state["people"])
             ):
                 return None
@@ -241,7 +241,7 @@ def claim(subscription, kind, day, learner_id=None):
         return delivery if created else None
 
 
-def send_due(checkpoint=lambda: None):
+def send_due(checkpoint=lambda: None, *, window=WINDOW_MINUTES, studied_only=False):
     """Send each category independently, including family alerts on the recipient's rest days."""
     now = timezone.localtime()
     today = now.date()
@@ -251,7 +251,7 @@ def send_due(checkpoint=lambda: None):
         device = subscription.device
         child = device.child
         tasks = []
-        if is_due(child.reminder, now):
+        if not studied_only and is_due(child.reminder, now, window):
             dues, new, budget, _ = queue(child, now)
             badge = dues.values("assignment_id").distinct().count() + min(new.count(), budget)
             if badge:
@@ -264,10 +264,10 @@ def send_due(checkpoint=lambda: None):
                     device=device, day=today, kind=Delivery.STUDIED, status="queued"
                 ).values_list("learner_id", flat=True)
             )
-            if is_due(watch.missing_at, now):
+            if not studied_only and is_due(watch.missing_at, now, window):
                 tasks.append((Delivery.MISSING, None, None))
         for kind, learner, badge in tasks:
-            delivery = claim(subscription, kind, today, learner)
+            delivery = claim(subscription, kind, today, learner, window=window)
             if not delivery:
                 continue
             checkpoint()

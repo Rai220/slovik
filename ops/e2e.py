@@ -1,4 +1,4 @@
-"""Disposable signed-in browser tests. Never connects to the Modal deployment."""
+"""Disposable signed-in browser tests. Never connects to the live deployment."""
 
 import contextlib
 import os

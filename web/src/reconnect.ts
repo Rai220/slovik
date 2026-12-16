@@ -29,7 +29,9 @@ export function replayable(path: string, body?: unknown) {
 
 export function retryAddress(api: URL, enabled: boolean) {
   if (!enabled) return ''
-  const secure = api.protocol === 'https:' && api.hostname.endsWith('.modal.run')
+  const secure =
+    api.protocol === 'https:' &&
+    (api.hostname.endsWith('.modal.run') || api.hostname.endsWith('.containerapps.ru'))
   const local =
     api.protocol === 'http:' && api.hostname === '127.0.0.1' && location.hostname === api.hostname
   if (!secure && !local) return ''

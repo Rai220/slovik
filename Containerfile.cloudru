@@ -1,0 +1,12 @@
+FROM docker.io/library/python:3.12-slim-bookworm@sha256:1475c4f5b6bcb7d35e57661d6f5d7429ec4041275633c15f2b49350ac898276d
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 TRAINER_ENV=production TRAINER_DATA=/tmp/slovik-runtime TRUST_PROXY=1 PORT=8080
+WORKDIR /app
+COPY requirements.txt .
+RUN python -m pip install --no-cache-dir --disable-pip-version-check --only-binary=:all: -r requirements.txt \
+ && groupadd --gid 1000 slovik && useradd --uid 1000 --gid 1000 --create-home slovik \
+ && install -d -o slovik -g slovik /vault
+COPY trainer/ ./trainer/
+USER 1000:1000
+EXPOSE 8080
+# One ASGI process. The WSGI adapter serializes every database access and push claim.
+CMD ["python","-m","trainer.cloud_start"]

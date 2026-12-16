@@ -1,5 +1,5 @@
 PY=.venv/bin/python
-.PHONY: prepare setup test e2e demo api web verify configure init deploy health backup build pages check-pages live
+.PHONY: prepare setup test e2e demo api web verify configure init deploy health clock backup build pages check-pages live
 
 prepare:
 	uv sync --locked --group deploy
@@ -43,6 +43,9 @@ deploy:
 
 health:
 	$(PY) -m ops.cloud health
+
+clock:
+	$(PY) -m ops.cloud clock
 
 backup:
 	$(PY) -m ops.cloud backup

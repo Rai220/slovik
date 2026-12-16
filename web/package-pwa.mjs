@@ -11,6 +11,7 @@ if (!/^https:\/\/[a-z0-9.-]+\/api\/v1$/.test(api) && !/^http:\/\/127\.0\.0\.1:\d
 const target = new URL(api)
 const channel =
   target.hostname.endsWith('.modal.run') ||
+  target.hostname.endsWith('.containerapps.ru') ||
   (target.hostname === '127.0.0.1' && process.env.SLOVIK_LOCAL_CHANNEL === '1')
 const retryOrigin = channel ? ' ' + target.origin.replace(/^http/, 'ws') : ''
 await fs.writeFile(out + '/config.json', JSON.stringify({ api, channel }))

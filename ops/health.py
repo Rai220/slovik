@@ -17,7 +17,12 @@ def main():
     def call(path, body=None, status=200, headers=None):
         t = time.monotonic()
         response = s.request(
-            "GET" if body is None else "POST", base + path, json=body, timeout=55, headers=headers
+            "GET" if body is None else "POST",
+            base + path,
+            json=body,
+            timeout=65,
+            headers=headers,
+            allow_redirects=False,
         )
         print(path.split("?")[0], response.status_code, round(time.monotonic() - t, 2), flush=True)
         assert response.status_code == status

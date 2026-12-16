@@ -385,3 +385,18 @@ def test_only_parent_can_test_a_granted_adult_device(family, phone):
     grant(p, b, [])
     p.post(f"devices/{dy}/push-test", {}, 404)
     assert kinds(web) == ["test"]
+
+
+def test_delayed_clock_can_catch_up_once_and_respects_cutoff(family, phone):
+    p, a, b, x, y = family
+    server, _ = phone
+    grant(p, b, [a], "20:00")
+    p.add([a, b], [WHEEL])
+    with time_machine.travel(LATE + timedelta(minutes=59), tick=False):
+        assert push.send_due()["sent"] == 0
+        assert push.send_due(window=60, studied_only=True)["sent"] == 0
+        assert push.send_due(window=60)["sent"] == 2
+        assert push.send_due(window=60)["sent"] == 0
+        assert kinds(server) == ["personal", "missing"]
+    with time_machine.travel(LATE + timedelta(days=1, hours=1), tick=False):
+        assert push.send_due(window=60)["sent"] == 0

@@ -284,7 +284,7 @@ def test_new_install_uses_cloud_secret_for_first_parent_index(tmp_path, settings
     import sqlite3
     from contextlib import closing
 
-    from ops.modal_setup import make
+    from ops.bootstrap import make
     from trainer.storage import unseal
 
     make("temporary", tmp_path)

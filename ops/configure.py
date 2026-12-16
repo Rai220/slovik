@@ -1,4 +1,4 @@
-"""Discover a fork and a Modal account without storing any access tokens."""
+"""Configure GitHub Pages and the active backend without storing credentials in Git."""
 
 import argparse
 import json
@@ -116,15 +116,22 @@ class Deployment:
     host: str
     frontend: str
     timezone: str
+    provider: str = "modal"
 
     def __post_init__(self):
         valid_repo(self.repo)
         if not re.fullmatch(APP_PATTERN, self.name):
             raise ValueError("Имя приложения — 3–35 строчных латинских букв, цифр и дефисов")
-        if self.region not in {"us-east", "eu-west", "us-west", "ap-south"}:
-            raise ValueError("Неизвестный регион маршрутизации Modal")
-        if not re.fullmatch(HOST_PATTERN, self.host) or not self.host.endswith(".modal.run"):
-            raise ValueError("Ожидается hostname функции на modal.run без схемы и пути")
+        if self.provider == "cloudru":
+            if self.region != "ru-central-1" or self.host != self.name + ".containerapps.ru":
+                raise ValueError("Ожидается адрес своего приложения Cloud.ru Container Apps")
+        elif self.provider == "modal":
+            if self.region not in {"us-east", "eu-west", "us-west", "ap-south"}:
+                raise ValueError("Неизвестный регион маршрутизации Modal")
+            if not re.fullmatch(HOST_PATTERN, self.host) or not self.host.endswith(".modal.run"):
+                raise ValueError("Ожидается hostname функции на modal.run без схемы и пути")
+        else:
+            raise ValueError("Неизвестный провайдер")
         front = urlsplit(self.frontend)
         if (
             not re.fullmatch(HOST_PATTERN, front.netloc)
@@ -159,7 +166,31 @@ class Deployment:
     def folder(self):
         return ROOT / "local" / self.name
 
+    @classmethod
+    def cloudru(cls, repo, name, frontend, timezone):
+        return cls(
+            repo,
+            name,
+            "cloudru",
+            "cloudru",
+            "production",
+            "ru-central-1",
+            name + ".containerapps.ru",
+            frontend,
+            timezone,
+            "cloudru",
+        )
+
     def variables(self):
+        if self.provider == "cloudru":
+            return {
+                "SLOVIK_PROVIDER": "cloudru",
+                "SLOVIK_REPO": self.repo,
+                "SLOVIK_NAME": self.name,
+                "SLOVIK_HOST": self.host,
+                "SLOVIK_FRONTEND": self.frontend,
+                "FAMILY_TIME_ZONE": self.timezone,
+            }
         return {
             "SLOVIK_REPO": self.repo,
             "SLOVIK_NAME": self.name,
@@ -182,6 +213,12 @@ class Deployment:
         safe_write(target, ("".join(k + "=" + v + "\n" for k, v in self.variables().items())).encode())
 
     def check_identity(self):
+        if self.provider == "cloudru":
+            from .evolution import Control
+
+            ctl = Control(self.name)
+            ctl.validate(ctl.service(), self)
+            return
         profile, workspace, env, _ = modal_identity(self.profile, self.environment)
         if (profile, workspace, env) != (self.profile, self.workspace, self.environment):
             raise ValueError("Профиль Modal относится к другому рабочему пространству")
@@ -190,9 +227,21 @@ class Deployment:
     def read(cls, path=None):
         target = path or CONFIG
         if not target.is_file():
-            raise SystemExit("Сначала выполните make configure для собственного форка и аккаунта Modal")
+            raise SystemExit("Сначала выполните make configure для своего форка и облачного проекта")
         data = dotenv_values(target, interpolate=False)
         try:
+            if data.get("SLOVIK_PROVIDER", "modal") == "cloudru":
+                cfg = cls.cloudru(
+                    data["SLOVIK_REPO"],
+                    data["SLOVIK_NAME"],
+                    data["SLOVIK_FRONTEND"],
+                    data["FAMILY_TIME_ZONE"],
+                )
+                if cfg.host != data["SLOVIK_HOST"]:
+                    raise ValueError("Хост не совпал с именем сервиса Container Apps")
+                return cfg
+            if data.get("SLOVIK_PROVIDER", "modal") != "modal":
+                raise ValueError("Неизвестный провайдер")
             return cls(
                 *(
                     data[k]
@@ -216,6 +265,10 @@ class Deployment:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo")
+    parser.add_argument("--provider", choices=("cloudru", "modal"), default="cloudru")
+    parser.add_argument("--project", help="Cloud.ru project UUID")
+    parser.add_argument("--tenant", help="Object Storage tenant UUID")
+    parser.add_argument("--credentials", type=Path, help="Private operator env file")
     parser.add_argument("--profile")
     parser.add_argument("--environment")
     parser.add_argument("--frontend")
@@ -246,15 +299,35 @@ def main():
         else:
             owner_site = gh_info(f"repos/{owner}/{owner.lower()}.github.io/pages") or {}
             frontend = frontend_for(repo, account_domain=owner_site.get("cname"))
-        profile, workspace, env, suffix = modal_identity(args.profile, args.environment)
-        host = args.host or modal_host(workspace, suffix, args.name, args.region)
-        config = Deployment(
-            repo, args.name, profile, workspace, env, args.region, host, frontend, args.timezone
-        )
+        if args.provider == "cloudru":
+            from .evolution import CONTAINERS, Control, configure_local
+
+            config = Deployment.cloudru(repo, args.name, frontend, args.timezone)
+            if args.project or args.credentials:
+                if not args.project or not args.credentials:
+                    parser.error("Specify --project and --credentials together")
+                configure_local(config.name, args.project, args.tenant, args.credentials)
+            ctl = Control(config.name)
+            if (
+                ctl.service()
+                or ctl.api("POST", CONTAINERS + ":check_name", {"name": config.name})["isExist"]
+            ):
+                raise ValueError(
+                    "Имя уже занято. Для существующего сервиса восстановите его конфигурацию."
+                )
+        else:
+            profile, workspace, env, suffix = modal_identity(args.profile, args.environment)
+            host = args.host or modal_host(workspace, suffix, args.name, args.region)
+            config = Deployment(
+                repo, args.name, profile, workspace, env, args.region, host, frontend, args.timezone
+            )
         config.write()
         print("Создан локальный .env.deploy. В облаке ничего не создано.")
     print("GitHub", config.repo, "· Pages", config.frontend)
-    print("Modal", config.workspace, "·", config.environment, "·", config.name, "·", config.api)
+    if config.provider == "cloudru":
+        print("Cloud.ru Container Apps", config.name, "·", config.api)
+    else:
+        print("Modal", config.workspace, "·", config.environment, "·", config.name, "·", config.api)
     print("Время семьи", config.timezone)
 
 

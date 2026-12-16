@@ -105,6 +105,7 @@ async function assemble({ _parts: key, count, data }: Segments) {
 }
 
 let reconnectUntil = 0
+let lastResponse = 0
 
 export async function request<T>(path: string, body?: unknown, key?: string): Promise<T> {
   const retryLogin = path === 'login' && key?.startsWith('login-')
@@ -156,9 +157,18 @@ async function send<T>(
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   if (key) headers['Idempotency-Key'] = key
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), path === 'login' && !key ? 40000 : timeout)
+  let timer = setTimeout(() => controller.abort(), path === 'login' && !key ? 40000 : timeout)
   try {
     const url = await address(controller.signal)
+    // A container may be scaled to zero. Avoid aborting the first cold
+    // request before the image and the encrypted snapshot have loaded.
+    if (!socket && new URL(url).hostname.endsWith('.containerapps.ru')) {
+      const cold = Date.now() - lastResponse > 25000
+      if (cold) {
+        clearTimeout(timer)
+        timer = setTimeout(() => controller.abort(), 35000)
+      }
+    }
     const r =
       socket && session
         ? await reconnect(retryURL, path, body, session.token, controller.signal)
@@ -183,6 +193,7 @@ async function send<T>(
           : (data?.errors?.[0]?.reason ?? 'Проверьте заполненные поля')
       throw new Failure(r.status, message, data)
     }
+    lastResponse = Date.now()
     if (socket) reconnectUntil = Date.now() + 90000
     if (data?._parts && path !== 'parts') return (await assemble(data)) as T
     return data as T

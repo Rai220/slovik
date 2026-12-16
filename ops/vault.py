@@ -3,10 +3,12 @@
 import argparse
 import base64
 import datetime as dt
+import hmac
 import io
 import json
 import os
 import re
+import sqlite3
 import tempfile
 from contextlib import closing
 from pathlib import Path
@@ -31,7 +33,10 @@ def verify(blob, secret):
             counts["open_questions"] = conn.execute(
                 "SELECT COUNT(*) FROM trainer_question WHERE status='open'"
             ).fetchone()[0]
-            if counts["family"] < 1 or not conn.execute("SELECT 1 FROM trainer_family WHERE id=1").fetchone():
+            if (
+                counts["family"] < 1
+                or not conn.execute("SELECT 1 FROM trainer_family WHERE id=1").fetchone()
+            ):
                 raise RuntimeError("Unexpected database")
             schedule = [
                 row[0]
@@ -89,6 +94,37 @@ def restore_local(blob, secret, destination):
     print("Restored to a new local directory", destination)
 
 
+def prepare_cloudru(site, backup, recovery_file, parent_file):
+    """Prepare a fresh, offline operator directory. Never replace a live installation."""
+    from .evolution import KEY_NAMES, private_file
+
+    if site.provider != "cloudru" or site.folder.exists() or site.folder.is_symlink():
+        raise ValueError("Configure a new Cloud.ru installation with an empty destination first")
+    keys = json.loads(private_file(recovery_file).read_text())
+    if not all(isinstance(keys.get(k), str) and keys[k] for k in KEY_NAMES):
+        raise ValueError("Incomplete recovery keys")
+    parent = private_file(parent_file).read_bytes()
+    code = re.sub(r"[\s-]+", "", parent.decode().upper())
+    digest = hmac.new(
+        keys["DJANGO_SECRET_KEY"].encode(), ("parent:" + code).encode(), "sha256"
+    ).hexdigest()
+    blob = backup.read_bytes()
+    data, _ = verify(blob, keys)
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.deserialize(data)
+        expected = db.execute("SELECT key_digest FROM trainer_family WHERE id=1").fetchone()[0]
+        if not expected or not hmac.compare_digest(digest, expected):
+            raise ValueError("Parent login and signing key do not match this backup")
+    site.folder.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=site.folder.parent) as tmp:
+        staging = Path(tmp) / "prepared"
+        storage.safe_write(staging / "recovery.json", json.dumps(keys).encode())
+        storage.safe_write(staging / "parent-key.txt", parent)
+        storage.safe_write(staging / "initial.enc", blob)
+        staging.rename(site.folder)
+    print("Local recovery files verified. No cloud changes. Follow docs/OPERATIONS.md.")
+
+
 def restore_modal(blob, secret, new_name):
     if not re.fullmatch(r"[a-z][a-z0-9-]{2,35}", new_name):
         raise ValueError("Use a new lower-case name")
@@ -125,14 +161,34 @@ def main():
     local = sub.add_parser("restore-local")
     local.add_argument("file", type=Path)
     local.add_argument("destination", type=Path)
+    prepare = sub.add_parser("prepare-cloudru")
+    prepare.add_argument("file", type=Path)
+    prepare.add_argument("--parent-key", type=Path, required=True)
     remote = sub.add_parser("restore-modal")
     remote.add_argument("file", type=Path)
     remote.add_argument("new_name")
     args = parser.parse_args()
+    if args.action == "prepare-cloudru":
+        if not args.recovery or args.name:
+            parser.error("Use --recovery and the new Cloud.ru .env.deploy for prepare-cloudru")
+        prepare_cloudru(Deployment.read(), args.file, args.recovery, args.parent_key)
+        return
     if not args.name:
         cfg = Deployment.read()
         args.name = cfg.name
         os.environ.update(cfg.variables())
+        if cfg.provider == "cloudru" and args.action in ("list", "export"):
+            from .evolution import Control, private_file
+
+            ctl = Control(cfg.name)
+            if args.action == "list":
+                for name in ctl.prefix_objects("production"):
+                    if name.endswith(".enc"):
+                        print(name.removeprefix("production/"))
+            else:
+                keys = json.loads(private_file(args.recovery).read_text()) if args.recovery else None
+                ctl.backup(version=args.version, destination=args.out, keys=keys)
+            return
     if not re.fullmatch(r"[a-z][a-z0-9-]{1,33}[a-z0-9]", args.name):
         parser.error("Invalid application name")
     if args.action == "list":

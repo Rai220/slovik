@@ -24,3 +24,10 @@ def local_application():
     from .channel import application as bridge
 
     return bridge(application)
+
+
+def cloud_application():
+    """Cloud.ru mounts an object bucket, not a POSIX database filesystem."""
+    from .cloudru_store import CloudStore
+
+    return CloudStore.from_environment(application).asgi()

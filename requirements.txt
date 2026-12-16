@@ -20,6 +20,8 @@ cffi==2.1.1 ; platform_python_implementation != 'PyPy'
     # via cryptography
 charset-normalizer==3.5.3
     # via requests
+click==8.5.1
+    # via uvicorn
 cryptography==51.0.1
     # via
     #   eng-trainer
@@ -40,6 +42,8 @@ fsrs==6.3.4
     # via eng-trainer
 gunicorn==25.3.0
     # via eng-trainer
+h11==0.16.0
+    # via uvicorn
 http-ece==1.2.2
     # via pywebpush
 idna==3.22
@@ -86,5 +90,9 @@ tzdata==2026.6 ; sys_platform == 'win32'
     # via django
 urllib3==2.8.0
     # via requests
+uvicorn==0.56.0
+    # via eng-trainer
+websockets==17.4
+    # via eng-trainer
 yarl==1.25.1
     # via aiohttp
