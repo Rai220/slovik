@@ -400,3 +400,67 @@ def test_delayed_clock_can_catch_up_once_and_respects_cutoff(family, phone):
         assert kinds(server) == ["personal", "missing"]
     with time_machine.travel(LATE + timedelta(days=1, hours=1), tick=False):
         assert push.send_due(window=60)["sent"] == 0
+
+
+@pytest.mark.django_db(transaction=True)
+def test_cloudru_first_answer_does_not_wait_for_clock(family, phone, settings, monkeypatch, tmp_path):
+    """Use the production ASGI callback and verify the persisted claim before the push provider."""
+    import sqlite3
+    from contextlib import closing
+
+    import httpx
+    from asgiref.sync import async_to_sync
+
+    from trainer.cloudru_store import CloudStore, clock_token
+
+    parent, child_id, _, child, _ = family
+    provider, _ = phone
+    parent.add([child_id], [WHEEL])
+    q = child.question()
+    db = Path(connection.settings_dict["NAME"])
+    vault = tmp_path / "objects"
+    key = secrets.token_urlsafe(32)
+    monkeypatch.setenv("VAULT_KEY", key)
+    monkeypatch.setenv("VAPID_BASE64", base64.b64encode(settings.VAPID_FILE.read_bytes()).decode())
+    monkeypatch.setenv("TICK_AUTH", "test-clock")
+    connection.close()
+    storage.safe_write(
+        vault / "state-00000000000000000001-start.enc", storage.seal(storage.snapshot(db), key)
+    )
+    store = CloudStore(vault, application, live=True)
+
+    def send(**kwargs):
+        with closing(sqlite3.connect(":memory:")) as disk:
+            disk.deserialize(storage.unseal((vault / store.head).read_bytes(), key))
+            assert disk.execute("SELECT COUNT(*) FROM trainer_attempt").fetchone()[0] == 1
+            assert disk.execute("SELECT kind, status FROM trainer_delivery").fetchall() == [
+                ("studied", "pending")
+            ]
+        return Mock(status_code=201)
+
+    provider.side_effect = send
+
+    @async_to_sync
+    async def submit():
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=store.asgi()), base_url="https://testserver"
+        ) as client:
+            response = await client.post(
+                "/api/v1/practice/answer",
+                headers=child.headers,
+                json={"question_id": q["question_id"], "action": "answer", "answer": "wheel"},
+            )
+            return response.status_code, response.json()
+
+    code, answer = submit()
+    assert code == 200 and answer["correct"] and kinds(provider) == ["studied"]
+    assert submit() == (code, answer)
+    store = CloudStore(vault, application, live=True)
+    env = {
+        "PATH_INFO": "/internal/tick",
+        "REQUEST_METHOD": "POST",
+        "HTTP_X_SLOVIK_CLOCK": clock_token("test-clock"),
+    }
+    assert json.loads(store(env, lambda *_: None)[0])["sent"] == 0
+    assert kinds(provider) == ["studied"] and Attempt.objects.count() == 1
+    assert list(Delivery.objects.values_list("status", flat=True)) == ["sent"]
