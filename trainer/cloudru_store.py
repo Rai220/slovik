@@ -23,6 +23,17 @@ from .gateway import Gateway
 from .models import Delivery
 from .revisions import DAILY, ordered_states
 
+# Only successful, authenticated app activity can supplement the external clock.
+ACTIVE_ROUTES = frozenset(
+    {
+        "/api/v1/me",
+        "/api/v1/parent/dashboard",
+        "/api/v1/practice/pack",
+        "/api/v1/practice/sync",
+        "/api/v1/practice/answer",
+    }
+)
+
 
 def clock_token(key):
     return hmac.new(key.encode(), b"slovik-clock-v1", "sha256").hexdigest()
@@ -46,6 +57,8 @@ class CloudStore(Gateway):
         self.failed = False
         self.pending = None
         self.notifications = False
+        self.check_due = False
+        self.checked_minute = None
         self.backup_day = None
         self.head = self.states()[-1]
         self.revision = int(self.head.split("-")[1])
@@ -118,6 +131,25 @@ class CloudStore(Gateway):
             self.failed = True
             raise
 
+    def dispatch(self, environ):
+        reply = super().dispatch(environ)
+        if (
+            self.live
+            and environ["PATH_INFO"] in ACTIVE_ROUTES
+            and reply[0].startswith("200 ")
+            and environ.get("HTTP_AUTHORIZATION", "").startswith("Bearer sd_")
+            and self.checked_minute != timezone.now().replace(second=0, microsecond=0)
+        ):
+            self.check_due = True
+        return reply
+
+    def check_schedule(self):
+        minute = timezone.now().replace(second=0, microsecond=0)
+        result = push.send_due(self.flush, window=60)
+        self.checked_minute = minute
+        self.check_due = False
+        return result
+
     def tick(self, environ):
         # The scheduled HTTPS request uses a single-purpose credential, not a
         # cloud account key. An operator may also sign a short-lived request.
@@ -130,14 +162,17 @@ class CloudStore(Gateway):
         if not self.live or environ.get("HTTP_X_SLOVIK_CHECK") == "1":
             return "200 OK", b'{"probe":true}'
         # Scheduled jobs can arrive late. The per-device, per-day claim is durable.
-        return "200 OK", json.dumps(push.send_due(self.flush, window=60)).encode()
+        return "200 OK", json.dumps(self.check_schedule()).encode()
 
     def deliver_activity(self):
         with self.mutex:
             try:
-                if self.notifications and not self.failed:
+                if not self.failed and (self.notifications or self.check_due):
                     self.notifications = False
-                    push.send_due(self.flush, studied_only=True)
+                    if self.check_due:
+                        self.check_schedule()
+                    else:
+                        push.send_due(self.flush, studied_only=True)
                     self.flush()
             finally:
                 connections.close_all()
@@ -151,7 +186,7 @@ class CloudStore(Gateway):
             await http(scope, receive, send)
             # Do not hold up the answer receipt. Deliver after the response,
             # with the same lock and durable claim used by scheduled checks.
-            if self.notifications and scope["type"] in {"http", "websocket"}:
+            if scope["type"] in {"http", "websocket"} and (self.notifications or self.check_due):
                 await asyncio.to_thread(self.deliver_activity)
 
         return serve

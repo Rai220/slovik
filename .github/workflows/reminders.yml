@@ -1,8 +1,14 @@
 name: Slovik reminders
 on:
   schedule:
-    - cron: '2-59/5 * * * *'
+    - cron: '2,7,12,17,22,27,32,37,42,47,52,57 * * * *'
   workflow_dispatch:
+    inputs:
+      run_due:
+        description: 'Проверить расписание и отправить только положенные сейчас уведомления'
+        type: boolean
+        required: false
+        default: false
 
 permissions: {}
 concurrency:
@@ -18,6 +24,7 @@ jobs:
         env:
           CLOCK: ${{ secrets.SLOVIK_CLOCK }}
           EVENT: ${{ github.event_name }}
+          RUN_DUE: ${{ github.event.inputs.run_due }}
         shell: python
         run: |
           import json, os, re, time, urllib.request
@@ -32,19 +39,24 @@ jobs:
               def redirect_request(self, *args, **kwargs):
                   return None
           headers = {"Content-Type": "application/json", "X-Slovik-Clock": config["token"]}
-          manual = os.environ["EVENT"] == "workflow_dispatch"
-          if manual:
+          due = os.environ["EVENT"] == "schedule" or (
+              os.environ["EVENT"] == "workflow_dispatch" and os.environ.get("RUN_DUE") == "true"
+          )
+          if not due:
               headers["X-Slovik-Check"] = "1"
           request = urllib.request.Request("https://" + host + "/internal/tick", b"{}", headers)
           for attempt in range(2):
               try:
                   with urllib.request.build_opener(LocalOnly).open(request, timeout=65) as r:
                       result = json.load(r)
-                  if manual and result.get("probe") is not True:
+                  if due:
+                      if not {"sent", "failed", "expired"}.issubset(result):
+                          raise ValueError("unexpected response")
+                      if result["failed"]:
+                          raise SystemExit("A notification provider rejected a delivery")
+                  elif result.get("probe") is not True:
                       raise ValueError("unexpected response")
-                  if not manual and "sent" not in result and not result.get("probe"):
-                      raise ValueError("unexpected response")
-                  print("Clock verified" if manual else "Reminder check completed")
+                  print("Reminder check completed" if due else "Clock verified")
                   break
               except Exception:
                   if attempt:

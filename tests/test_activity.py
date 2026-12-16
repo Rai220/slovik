@@ -464,3 +464,60 @@ def test_cloudru_first_answer_does_not_wait_for_clock(family, phone, settings, m
     assert json.loads(store(env, lambda *_: None)[0])["sent"] == 0
     assert kinds(provider) == ["studied"] and Attempt.objects.count() == 1
     assert list(Delivery.objects.values_list("status", flat=True)) == ["sent"]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_cloudru_signed_in_activity_recovers_late_reminders(
+    family, phone, settings, monkeypatch, tmp_path
+):
+    import httpx
+    from asgiref.sync import async_to_sync
+
+    from trainer.cloudru_store import CloudStore, clock_token
+
+    p, a, b, x, _ = family
+    server, _ = phone
+    grant(p, b, [a], "20:00")
+    p.add([a, b], [WHEEL])
+    vault = tmp_path / "objects"
+    key = secrets.token_urlsafe(32)
+    monkeypatch.setenv("VAULT_KEY", key)
+    monkeypatch.setenv("VAPID_BASE64", base64.b64encode(settings.VAPID_FILE.read_bytes()).decode())
+    monkeypatch.setenv("TICK_AUTH", "test-clock")
+    connection.close()
+    storage.safe_write(
+        vault / "state-00000000000000000001-start.enc",
+        storage.seal(storage.snapshot(Path(connection.settings_dict["NAME"])), key),
+    )
+    due = Mock(wraps=push.send_due)
+    monkeypatch.setattr(push, "send_due", due)
+
+    @async_to_sync
+    async def request(path, headers, *, post=False):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=store.asgi()), base_url="https://testserver"
+        ) as client:
+            reply = await client.request("POST" if post else "GET", path, headers=headers)
+            return reply.status_code
+
+    with time_machine.travel(LATE + timedelta(minutes=36), tick=False) as clock:
+        store = CloudStore(vault, application)
+        assert request("/api/v1/me", x.headers) == 200
+        store = CloudStore(vault, application, live=True)
+        assert request("/api/v1/health", x.headers) == 200
+        assert request("/api/v1/me", {"Authorization": "Bearer sd_invalid"}) == 401
+        check = {"X-Slovik-Clock": clock_token("test-clock")}
+        assert request("/internal/tick", {**check, "X-Slovik-Check": "1"}, post=True) == 200
+        assert due.call_count == 0 and not server.called
+        assert request("/api/v1/me", x.headers) == 200
+        assert kinds(server) == ["personal", "missing"]
+        assert request("/api/v1/me", x.headers) == 200
+        assert due.call_count == 1
+        clock.shift(timedelta(minutes=1))
+        assert request("/api/v1/parent/dashboard?view=home", p.headers) == 200
+        assert due.call_count == 2
+        store = CloudStore(vault, application, live=True)
+        assert request("/internal/tick", check, post=True) == 200
+        assert request("/api/v1/me", x.headers) == 200
+        assert due.call_count == 3 and kinds(server) == ["personal", "missing"]
+        assert Delivery.objects.filter(status="sent").count() == 2
