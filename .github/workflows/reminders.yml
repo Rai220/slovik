@@ -1,0 +1,52 @@
+name: Slovik reminders
+on:
+  schedule:
+    - cron: '2-59/5 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+concurrency:
+  group: slovik-reminders
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Check reminder schedule in the app
+        env:
+          CLOCK: ${{ secrets.SLOVIK_CLOCK }}
+          EVENT: ${{ github.event_name }}
+        shell: python
+        run: |
+          import json, os, re, time, urllib.request
+          if not os.environ.get("CLOCK"):
+              print("Reminders are not configured for this fork")
+              raise SystemExit(0)
+          config = json.loads(os.environ["CLOCK"])
+          host = config["host"]
+          if not re.fullmatch(r"[a-z][a-z0-9-]{1,33}[a-z0-9]\.containerapps\.ru", host):
+              raise SystemExit("Invalid Cloud.ru hostname")
+          class LocalOnly(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          headers = {"Content-Type": "application/json", "X-Slovik-Clock": config["token"]}
+          manual = os.environ["EVENT"] == "workflow_dispatch"
+          if manual:
+              headers["X-Slovik-Check"] = "1"
+          request = urllib.request.Request("https://" + host + "/internal/tick", b"{}", headers)
+          for attempt in range(2):
+              try:
+                  with urllib.request.build_opener(LocalOnly).open(request, timeout=65) as r:
+                      result = json.load(r)
+                  if manual and result.get("probe") is not True:
+                      raise ValueError("unexpected response")
+                  if not manual and "sent" not in result and not result.get("probe"):
+                      raise ValueError("unexpected response")
+                  print("Clock verified" if manual else "Reminder check completed")
+                  break
+              except Exception:
+                  if attempt:
+                      raise SystemExit("Cloud.ru did not confirm the reminder check") from None
+                  time.sleep(6)
